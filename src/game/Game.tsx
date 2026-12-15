@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Game, type Hud, type Input } from "./engine";
+import { Game, TWISTS, type Hud, type Input, type TwistKind } from "./engine";
 import { createLoop } from "./loop";
 import { Renderer } from "./render";
 import { Sound } from "./sound";
@@ -28,7 +28,7 @@ const pad = (n: number) => String(n).padStart(7, "0");
 
 function HudBar({ hud }: { hud: Hud }) {
   return (
-    <div className="hud-row">
+    <div className={hud.twist === "night" || hud.twist === "moon" ? "hud-row hud-row-dark" : "hud-row"}>
       <span className="hud-item" aria-label={`${hud.lives} balls left`}>
         <i className="hud-ball" aria-hidden="true" />
         <em>×{hud.lives}</em>
@@ -37,6 +37,7 @@ function HudBar({ hud }: { hud: Hud }) {
         <i className="hud-ring" aria-hidden="true" />
         <em>×{hud.rings}</em>
       </span>
+      {hud.combo > 1 && <span className="hud-combo">Combo ×{Math.min(hud.combo, 5)}</span>}
       <span className="hud-level">
         Stage {hud.stage} · {hud.distance} m
       </span>
@@ -83,6 +84,11 @@ export function GameView({
       if (next.status === "playing") reported.current = false;
     });
     gameRef.current = game;
+    const preview = new URLSearchParams(window.location.search).get("twist");
+    if (preview && preview in TWISTS) {
+      game.previewTwist = preview as TwistKind;
+      game.reset();
+    }
     game.onSound = (kind, strength) => soundRef.current.play(kind, strength);
     setHud(game.hud());
 
@@ -209,6 +215,14 @@ export function GameView({
           </div>
         )}
 
+        <div className="banner-slot" aria-live="polite">
+          {hud?.banner && hud.status === "playing" && (
+            <div className="banner" key={hud.banner.title}>
+              <strong>{hud.banner.title}</strong>
+              <span>{hud.banner.sub}</span>
+            </div>
+          )}
+        </div>
         {hud?.status === "ready" && (
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
             <h2 id="sheet-title">Rampart Rebound</h2>

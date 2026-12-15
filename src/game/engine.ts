@@ -30,7 +30,22 @@ export type Hud = {
   distance: number;
   stage: number;
   status: Status;
+  combo: number;
+  twist: TwistKind | null;
+  banner: { title: string; sub: string } | null;
 };
+export type TwistKind = "night" | "gale" | "moon" | "swarm" | "rush";
+/** Twists: two-stretch surprises that change the run, each with a line of story. */
+export const TWISTS: Record<TwistKind, { title: string; sub: string }> = {
+  night: { title: "Night falls on the rampart", sub: "The lamps are out. Roll by the glow of the hoops." },
+  gale: { title: "A gale off the sea", sub: "The wind wants you back where you started. Lean into it." },
+  moon: { title: "The old moon rises", sub: "It pulls on everything up here. Bounces float." },
+  swarm: { title: "The bugs have woken", sub: "A whole swarm. Land on their heads." },
+  rush: { title: "The wall tilts downhill", sub: "Faster now. Much faster." },
+};
+export type Particle = { x: number; y: number; vx: number; vy: number; t: number; life: number; color: string; size: number; g: number };
+export type Popup = { x: number; y: number; text: string; t: number };
+export type Flash = { color: string; t: number; dur: number };
 export type Burst = { x: number; y: number; t: number; color: string };
 /** A flier: "v" bobs up and down in place, "w" patrols side to side. */
 export type Flier = { kind: "v" | "w"; x0: number; y0: number; x: number; y: number; phase: number; alive: boolean };
@@ -60,6 +75,19 @@ export class Game {
   shake = 0;
   bursts: Burst[] = [];
   fliers: Flier[] = [];
+  particles: Particle[] = [];
+  popups: Popup[] = [];
+  flash: Flash | null = null;
+  combo = 0;
+  comboTimer = 0;
+  /** Hit-stop: the world pauses for a few frames on a heavy impact. */
+  freeze = 0;
+  zones: { kind: TwistKind; x0: number; x1: number }[] = [];
+  twist: TwistKind | null = null;
+  banner: { title: string; sub: string; t: number } | null = null;
+  private lastTwist: TwistKind | null = null;
+  /** Preview a twist from the start of the run (the page's ?twist= parameter). */
+  previewTwist: TwistKind | null = null;
   /** Set by the view to hear game events. */
   onSound: (kind: SoundKind, strength?: number) => void = () => {};
   /** Bumped whenever the course is rebuilt, so the renderer drops its cache. */
@@ -91,6 +119,9 @@ export class Game {
       distance: this.distance,
       stage: this.stage,
       status: this.status,
+      combo: this.comboTimer > 0 ? this.combo : 0,
+      twist: this.twist,
+      banner: this.banner ? { title: this.banner.title, sub: this.banner.sub } : null,
     };
   }
 
@@ -109,7 +140,41 @@ export class Game {
   }
 
   private ensureAhead() {
-    while (this.w < this.x + LOOKAHEAD) this.append(stretch(this.stretches++));
+    while (this.w < this.x + LOOKAHEAD) {
+      const i = this.stretches;
+      if (i >= 5 && (i - 5) % 5 === 0) {
+        const kinds = (Object.keys(TWISTS) as TwistKind[]).filter((k) => k !== this.lastTwist);
+        const kind = kinds[Math.floor(Math.random() * kinds.length)];
+        this.lastTwist = kind;
+        const x0 = this.w;
+        this.append(stretch(this.stretches++, kind === "swarm"));
+        this.append(stretch(this.stretches++, kind === "swarm"));
+        this.zones.push({ kind, x0, x1: this.w });
+      } else this.append(stretch(this.stretches++));
+    }
+  }
+
+  /** Little bits of stuff flying off an impact. */
+  private emit(x: number, y: number, n: number, color: string, speed: number, g: number, life = 0.5, size = 0.08) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = speed * (0.4 + Math.random() * 0.6);
+      this.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (g ? speed * 0.4 : 0), t: 0, life: life * (0.7 + Math.random() * 0.5), color, size: size * (0.6 + Math.random() * 0.8), g });
+    }
+  }
+
+  private popup(x: number, y: number, text: string) {
+    this.popups.push({ x, y, text, t: 0 });
+  }
+
+  /** Hoops and stomps chain into a combo for 2.5 s; points multiply up to ×5. */
+  private chain(base: number, x: number, y: number) {
+    this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
+    this.comboTimer = 2.5;
+    const mult = Math.min(this.combo, 5);
+    const pts = base * mult;
+    this.score += pts;
+    this.popup(x, y - 0.6, mult > 1 ? `+${pts} ×${mult}` : `+${pts}`);
   }
 
   reset() {
@@ -117,6 +182,16 @@ export class Game {
     this.w = 0;
     this.stretches = 0;
     this.fliers = [];
+    this.particles = [];
+    this.popups = [];
+    this.zones = [];
+    this.twist = null;
+    this.banner = null;
+    this.flash = null;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.freeze = 0;
+    this.lastTwist = null;
     this.append(opening());
     this.spawnX = 2.5;
     this.spawnY = ROWS - 1 - RADIUS;
@@ -129,6 +204,7 @@ export class Game {
     this.bursts = [];
     this.tilesVersion++;
     this.respawn();
+    if (this.previewTwist) this.zones.push({ kind: this.previewTwist, x0: 0, x1: this.w + 40 });
     this.ensureAhead();
   }
 
@@ -163,26 +239,67 @@ export class Game {
     this.shake = Math.max(0, this.shake - h * 3);
     for (const b of this.bursts) b.t += h;
     if (this.bursts.length && this.bursts[0].t > 0.8) this.bursts = this.bursts.filter((b) => b.t <= 0.8);
+    if (this.flash && (this.flash.t += h) > this.flash.dur) this.flash = null;
+    for (const q of this.popups) q.t += h;
+    if (this.popups.length && this.popups[0].t > 1.1) this.popups = this.popups.filter((q) => q.t <= 1.1);
+    if (this.banner && (this.banner.t += h) > 3.4) {
+      this.banner = null;
+      this.onChange();
+    }
+    if (this.freeze > 0) {
+      this.freeze -= h;
+      return;
+    }
+    for (const q of this.particles) {
+      q.t += h;
+      q.vy += q.g * h;
+      q.x += q.vx * h;
+      q.y += q.vy * h;
+    }
+    if (this.particles.length && this.particles.some((q) => q.t > q.life)) this.particles = this.particles.filter((q) => q.t <= q.life);
+    if (this.comboTimer > 0 && (this.comboTimer -= h) <= 0) {
+      this.combo = 0;
+      this.onChange();
+    }
     if (this.status !== "playing") return;
+
+    // Which twist, if any, is the ball rolling through?
+    const zone = this.zones.find((z) => this.x >= z.x0 && this.x < z.x1);
+    const twist = zone?.kind ?? null;
+    if (twist !== this.twist) {
+      this.twist = twist;
+      if (twist) {
+        this.banner = { ...TWISTS[twist], t: 0 };
+        this.flash = { color: "#ffffff", t: 0, dur: 0.35 };
+        this.onSound("stage");
+      }
+      this.onChange();
+    }
     if (this.dying > 0) {
       this.dying -= h;
       if (this.dying <= 0) this.respawn();
       return;
     }
 
+    const moon = this.twist === "moon";
+    const rush = this.twist === "rush";
+    const gravity = moon ? GRAVITY * 0.55 : GRAVITY;
+    const maxSpeed = rush ? MAX_SPEED * 1.45 : MAX_SPEED;
     const dir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
-    if (dir !== 0) this.vx += dir * ACCEL * h;
+    if (dir !== 0) this.vx += dir * (rush ? ACCEL * 1.4 : ACCEL) * h;
     else {
       const f = FRICTION * h * (this.grounded ? 1 : 0.25);
       this.vx = Math.abs(this.vx) <= f ? 0 : this.vx - Math.sign(this.vx) * f;
     }
-    this.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, this.vx));
+    if (this.twist === "gale") this.vx -= (5 + 3 * Math.sin(this.time * 1.7)) * h;
+    this.vx = Math.max(-maxSpeed, Math.min(maxSpeed, this.vx));
     if (this.input.jump && this.grounded) {
-      this.vy = -JUMP;
+      this.vy = moon ? -JUMP * 0.78 : -JUMP;
+      this.emit(this.x, this.y + RADIUS, 4, "#fff6e8", 2, 6, 0.35, 0.07);
       this.grounded = false;
       this.onSound("jump");
     }
-    this.vy = Math.min(this.vy + GRAVITY * h, 22);
+    this.vy = Math.min(this.vy + gravity * h, 22);
     this.x += this.vx * h;
     this.y += this.vy * h;
     this.angle += (this.vx * h) / RADIUS;
@@ -221,6 +338,7 @@ export class Game {
         this.squash = Math.min(1, -vn / 14);
         this.shake = Math.max(this.shake, Math.min(0.25, -vn / 60));
         this.onSound("bounce", Math.min(1, -vn / 16));
+        if (ny < -0.6) this.emit(this.x, this.y + RADIUS * 0.9, Math.min(10, Math.round(-vn / 2)), "#fff6e8", 2.5, 7, 0.45, 0.08);
       }
     }
     if (ny < -0.6) this.grounded = true;
@@ -314,7 +432,11 @@ export class Game {
         // Landed on it from above.
         f.alive = false;
         this.vy = -JUMP * 0.8;
-        this.score += STOMP_POINTS;
+        this.chain(STOMP_POINTS, f.x, f.y);
+        this.emit(f.x, f.y, 14, "#4a2a66", 5, 14, 0.6, 0.1);
+        this.emit(f.x, f.y, 6, "#e9e4f2", 4, 10, 0.5, 0.08);
+        this.freeze = 0.06;
+        this.shake = Math.max(this.shake, 0.2);
         this.bursts.push({ x: f.x, y: f.y, t: 0, color: "#2a1838" });
         this.onSound("stomp");
         this.onChange();
@@ -334,7 +456,8 @@ export class Game {
         if (c === "o" && Math.abs(this.x - cx) < 0.3 && Math.abs(this.y - cy) < HOOP_HALF) {
           this.grid[ty][tx] = ".";
           this.rings++;
-          this.score += RING_POINTS;
+          this.chain(RING_POINTS, cx, cy);
+          this.emit(cx, cy, 12, "#ffd84a", 4.5, 0, 0.5, 0.07);
           this.onSound("hoop");
           this.bursts.push({ x: cx, y: cy, t: 0, color: "#ffcc12" });
           this.onChange();
@@ -342,6 +465,8 @@ export class Game {
           this.grid[ty][tx] = ".";
           this.lives++;
           this.score += LIFE_POINTS;
+          this.popup(cx, cy - 0.6, "+1 ball");
+          this.emit(cx, cy, 10, "#ff6a4a", 3.5, 0, 0.5, 0.08);
           this.onSound("life");
           this.bursts.push({ x: cx, y: cy, t: 0, color: "#b3271b" });
           this.onChange();
@@ -350,6 +475,8 @@ export class Game {
           this.spawnX = cx;
           this.spawnY = ty + 1 - RADIUS;
           this.score += CHECKPOINT_POINTS;
+          this.popup(cx, cy - 0.8, "Checkpoint");
+          this.flash = { color: "#bfe8cf", t: 0, dur: 0.3 };
           this.onSound("checkpoint");
           this.bursts.push({ x: cx, y: cy, t: 0, color: "#12402f" });
           this.onChange();
@@ -363,6 +490,11 @@ export class Game {
 
   private die() {
     this.lives--;
+    this.emit(this.x, this.y, 16, "#c0321f", 6, 18, 0.7, 0.11);
+    this.freeze = 0.12;
+    this.flash = { color: "#ff3d12", t: 0, dur: 0.35 };
+    this.combo = 0;
+    this.comboTimer = 0;
     this.bursts.push({ x: this.x, y: this.y, t: 0, color: "#b3271b" });
     this.shake = 0.35;
     if (this.lives <= 0) {

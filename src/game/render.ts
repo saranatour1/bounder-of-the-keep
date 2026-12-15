@@ -147,28 +147,48 @@ export class Renderer {
     return canvas;
   }
 
+  /** Sky colours per twist: [top-left glow, middle, far corner]. */
+  private static SKIES: Record<string, [number, number, number][]> = {
+    day: [[196, 227, 248], [156, 203, 239], [130, 185, 230]],
+    night: [[40, 56, 104], [20, 30, 66], [9, 14, 36]],
+    moon: [[150, 136, 214], [96, 84, 170], [52, 44, 110]],
+    gale: [[184, 196, 208], [140, 158, 176], [104, 122, 142]],
+    rush: [[255, 226, 178], [255, 184, 140], [240, 128, 104]],
+    swarm: [[214, 232, 200], [168, 206, 170], [128, 176, 150]],
+  };
+  private sky: [number, number, number][] = Renderer.SKIES.day.map((c) => [...c] as [number, number, number]);
+  private trail: { x: number; y: number }[] = [];
+
   draw(ctx: CanvasRenderingContext2D, game: Game, width: number, height: number, dpr: number) {
     const calm = this.calm();
     const tile = Math.round(Math.min(height / 9, width / 12) * dpr) / dpr;
     const viewW = width / tile;
     const viewH = height / tile;
+    const twist = game.twist;
 
-    // Camera leads the ball a little and stays inside the course.
-    const tx = Math.max(0, game.x - viewW * 0.4);
-    // Keep the floor at the bottom edge; only the ceiling row may be cropped.
+    // Camera leads the ball in the direction it rolls, and keeps the floor at the bottom edge.
+    const lead = calm ? 0 : Math.max(-2, Math.min(3, game.vx * 0.45));
+    const tx = Math.max(0, game.x - viewW * 0.38 + lead);
     const ty = Math.max(0, game.h - viewH);
-    const ease = calm ? 1 : 0.12;
+    const ease = calm ? 1 : 0.1;
     this.camX += (tx - this.camX) * ease;
     this.camY += (ty - this.camY) * ease;
     if (game.h < viewH) this.camY = (game.h - viewH) / 2;
 
+    // Sky eases toward the twist's colours.
+    const target = Renderer.SKIES[twist ?? "day"];
+    const k = calm ? 1 : 0.03;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) this.sky[i][j] += (target[i][j] - this.sky[i][j]) * k;
+    const rgb = (c: number[]) => `rgb(${c.map((v) => Math.round(v)).join(",")})`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bg = ctx.createRadialGradient(width * 0.26, height * 0.08, 0, width * 0.26, height * 0.08, Math.hypot(width, height) * 0.9);
-    bg.addColorStop(0, C.skyHi);
-    bg.addColorStop(0.46, C.sky);
-    bg.addColorStop(1, C.skyLo);
+    bg.addColorStop(0, rgb(this.sky[0]));
+    bg.addColorStop(0.46, rgb(this.sky[1]));
+    bg.addColorStop(1, rgb(this.sky[2]));
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
+    const dark = (this.sky[1][0] + this.sky[1][1] + this.sky[1][2]) / 765 < 0.45;
+    this.backdrop(ctx, game, tile, width, height, calm, dark);
 
     ctx.save();
     let sx = 0;
@@ -185,7 +205,7 @@ export class Renderer {
       const seg = this.segment(game, i, tile * dpr);
       ctx.drawImage(seg, (i * SEG - 1) * tile, 0, (SEG + 2) * tile, game.h * tile);
     }
-    for (const k of this.segments.keys()) if (k < s0 - 1) this.segments.delete(k);
+    for (const key of this.segments.keys()) if (key < s0 - 1) this.segments.delete(key);
 
     const x0 = Math.max(0, Math.floor(this.camX) - 1);
     const x1 = Math.min(game.w - 1, Math.ceil(this.camX + viewW) + 1);
@@ -194,7 +214,7 @@ export class Renderer {
       for (let tx2 = x0; tx2 <= x1; tx2++) {
         const c = game.grid[ty2][tx2];
         if (c === "o") hoops.push([tx2, ty2]);
-        else if (c === "+") this.ball(ctx, (tx2 + 0.5) * tile, (ty2 + 0.55) * tile, tile * 0.24, game.time * 1.3, 0);
+        else if (c === "+") this.ball(ctx, (tx2 + 0.5) * tile, (ty2 + 0.55) * tile, tile * 0.24, game.time * 1.3, 0, 0);
         else if (c === "C" || c === "c") this.flag(ctx, tx2, ty2, tile, c === "c", game.time, calm);
       }
 
@@ -204,20 +224,189 @@ export class Renderer {
       if (f.alive && f.x > this.camX - 2 && f.x < this.camX + viewW + 2) this.flier(ctx, f, tile, game.time, calm);
 
     for (const b of game.bursts) {
-      const k = b.t / 0.8;
+      const kk = b.t / 0.8;
       ctx.strokeStyle = b.color;
-      ctx.globalAlpha = 1 - k;
-      ctx.lineWidth = tile * 0.06 * (1 - k);
+      ctx.globalAlpha = 1 - kk;
+      ctx.lineWidth = tile * 0.06 * (1 - kk);
       ctx.beginPath();
-      ctx.arc(b.x * tile, b.y * tile, tile * (0.3 + k * (calm ? 0.3 : 1.1)), 0, Math.PI * 2);
+      ctx.arc(b.x * tile, b.y * tile, tile * (0.3 + kk * (calm ? 0.3 : 1.1)), 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
 
-    if (game.dying <= 0)
-      this.ball(ctx, game.x * tile, game.y * tile, RADIUS * tile, game.angle, calm ? 0 : game.squash);
+    if (game.dying <= 0) {
+      // Soft contact shadow on whatever is below the ball, smaller the higher it flies.
+      let fy = Math.floor(game.y);
+      while (fy < game.h && !game.solid(Math.floor(game.x), fy) && !"/\\".includes(game.grid[fy]?.[Math.floor(game.x)] ?? "")) fy++;
+      const gap = Math.max(0, fy - (game.y + RADIUS));
+      const shadowK = Math.max(0, 1 - gap / 4);
+      if (shadowK > 0) {
+        ctx.fillStyle = `rgba(60, 20, 8, ${0.28 * shadowK})`;
+        ctx.beginPath();
+        ctx.ellipse(game.x * tile, fy * tile, RADIUS * tile * (0.5 + 0.5 * shadowK), RADIUS * tile * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Faint trail when moving fast.
+      const speed = Math.hypot(game.vx, game.vy);
+      if (!calm && speed > 4) this.trail.push({ x: game.x, y: game.y });
+      else this.trail.shift();
+      if (this.trail.length > 7) this.trail.shift();
+      this.trail.forEach((t, i) => {
+        ctx.globalAlpha = ((i + 1) / this.trail.length) * 0.18;
+        ctx.fillStyle = C.red;
+        ctx.beginPath();
+        ctx.arc(t.x * tile, t.y * tile, RADIUS * tile * (0.5 + (0.5 * (i + 1)) / this.trail.length), 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      // Squash on landing, stretch along the fall when airborne.
+      const stretch = calm || game.grounded ? 0 : Math.min(0.22, Math.abs(game.vy) / 60);
+      this.ball(ctx, game.x * tile, game.y * tile, RADIUS * tile, game.angle, calm ? 0 : game.squash, stretch);
+    } else this.trail = [];
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "front");
+
+    for (const q of game.particles) {
+      const a = 1 - q.t / q.life;
+      ctx.globalAlpha = Math.max(0, a);
+      ctx.fillStyle = q.color;
+      ctx.beginPath();
+      ctx.arc(q.x * tile, q.y * tile, q.size * tile * (0.5 + a * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Night: darkness everywhere but a pool of light round the ball, and the hoops glow.
+    if (twist === "night" || (dark && !twist)) {
+      const bx = game.x * tile;
+      const by = game.y * tile;
+      const g = ctx.createRadialGradient(bx, by, tile * 1.6, bx, by, tile * 6);
+      g.addColorStop(0, "rgba(6, 10, 28, 0)");
+      g.addColorStop(1, "rgba(6, 10, 28, 0.78)");
+      ctx.fillStyle = g;
+      ctx.fillRect(this.camX * tile - tile, this.camY * tile - tile, width + tile * 2, height + tile * 2);
+      for (const [hx, hy] of hoops) {
+        const hg = ctx.createRadialGradient((hx + 0.5) * tile, (hy + 0.5) * tile, 0, (hx + 0.5) * tile, (hy + 0.5) * tile, tile * 1.2);
+        hg.addColorStop(0, "rgba(255, 214, 80, 0.55)");
+        hg.addColorStop(1, "rgba(255, 214, 80, 0)");
+        ctx.fillStyle = hg;
+        ctx.fillRect((hx - 1) * tile, (hy - 1) * tile, tile * 3, tile * 3);
+      }
+    }
+
+    // Score pop-ups float up and fade.
+    ctx.textAlign = "center";
+    for (const q of game.popups) {
+      const kk = q.t / 1.1;
+      ctx.globalAlpha = 1 - kk * kk;
+      ctx.font = `italic ${Math.round(tile * 0.42)}px Newsreader, Georgia, serif`;
+      const py = (q.y - (calm ? 0 : kk * 0.9)) * tile;
+      ctx.lineWidth = tile * 0.08;
+      ctx.strokeStyle = "#5a1205";
+      ctx.strokeText(q.text, q.x * tile, py);
+      ctx.fillStyle = "#fff7e0";
+      ctx.fillText(q.text, q.x * tile, py);
+    }
+    ctx.globalAlpha = 1;
     ctx.restore();
+
+    // Weather and speed, in screen space.
+    if (!calm && twist === "gale") {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 60; i++) {
+        const rx = (((i * 97.3 + game.time * 900) % (width + 200)) + width + 200) % (width + 200) - 100;
+        const ry = (((i * 53.7 + game.time * 600) % height) + height) % height;
+        ctx.moveTo(width - rx, ry);
+        ctx.lineTo(width - rx + 14, ry - 9);
+      }
+      ctx.stroke();
+    }
+    if (!calm && twist === "rush" && Math.abs(game.vx) > 6) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 14; i++) {
+        const ly = ((i * 71.3) % (height * 0.8)) + height * 0.05;
+        const lx = (((i * 133.7 - game.time * 1400) % width) + width) % width;
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 60 + (i % 3) * 30, ly);
+      }
+      ctx.stroke();
+    }
+    if (!calm && game.flash) {
+      ctx.globalAlpha = 0.35 * (1 - game.flash.t / game.flash.dur);
+      ctx.fillStyle = game.flash.color;
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /** Parallax: stars or a moon, slow clouds, and a pale far rampart with towers. */
+  private backdrop(ctx: CanvasRenderingContext2D, game: Game, tile: number, width: number, height: number, calm: boolean, dark: boolean) {
+    const hash = (n: number) => {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const cam = calm ? 0 : this.camX;
+    if (dark) {
+      ctx.fillStyle = "rgba(255, 255, 240, 0.8)";
+      for (let i = 0; i < 70; i++) {
+        const x = ((hash(i) * width * 1.5 - cam * tile * 0.03) % width + width) % width;
+        const y = hash(i + 99) * height * 0.6;
+        const tw = calm ? 1 : 0.6 + 0.4 * Math.sin(game.time * 3 + i);
+        ctx.globalAlpha = tw;
+        ctx.fillRect(x, y, 1.6, 1.6);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (game.twist === "moon") {
+      const mx = width * 0.78;
+      const my = height * 0.22;
+      const mg = ctx.createRadialGradient(mx - 10, my - 10, 4, mx, my, tile * 1.4);
+      mg.addColorStop(0, "#fffbe8");
+      mg.addColorStop(1, "#d8cfa8");
+      ctx.fillStyle = "rgba(255, 250, 220, 0.25)";
+      ctx.beginPath();
+      ctx.arc(mx, my, tile * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(mx, my, tile * 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Clouds at 15% of camera speed.
+    const cf = 0.15;
+    const slot = 7;
+    const first = Math.floor((cam * cf) / slot) - 1;
+    ctx.fillStyle = dark ? "rgba(200, 210, 255, 0.12)" : "rgba(255, 255, 255, 0.75)";
+    for (let i = first; i < first + Math.ceil(width / tile / slot) + 3; i++) {
+      const cx = (i * slot + hash(i) * 4 - cam * cf) * tile;
+      const cy = (0.8 + hash(i + 7) * 2.6) * tile;
+      const r = tile * (0.45 + hash(i + 3) * 0.35);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.arc(cx + r * 0.9, cy - r * 0.35, r * 0.85, 0, Math.PI * 2);
+      ctx.arc(cx + r * 1.8, cy, r * 0.75, 0, Math.PI * 2);
+      ctx.rect(cx, cy, r * 1.8, r * 0.7);
+      ctx.fill();
+    }
+    // A far rampart at 40% of camera speed, with crenellations and towers.
+    const rf = 0.4;
+    const base = height - tile * 1.1;
+    const top = base - tile * 1.9;
+    ctx.fillStyle = dark ? "rgba(140, 150, 210, 0.16)" : "rgba(60, 90, 140, 0.16)";
+    const off = (cam * rf * tile) % (tile * 0.8);
+    ctx.fillRect(0, top + tile * 0.3, width, base - top);
+    for (let x = -off - tile; x < width + tile; x += tile * 0.8) ctx.fillRect(x, top, tile * 0.4, tile * 0.3);
+    const towerSlot = 11;
+    const tf = Math.floor((cam * rf) / towerSlot) - 1;
+    for (let i = tf; i < tf + Math.ceil(width / tile / towerSlot) + 3; i++) {
+      const tx = (i * towerSlot + hash(i + 50) * 5 - cam * rf) * tile;
+      const th = tile * (1 + hash(i + 80) * 1.2);
+      ctx.fillRect(tx, top - th, tile * 1.1, th + tile * 0.3);
+      for (let j = 0; j < 3; j++) ctx.fillRect(tx + j * tile * 0.4, top - th - tile * 0.25, tile * 0.25, tile * 0.25);
+    }
   }
 
   /** A plum thistle-bug: spiky round body, one eye, flapping wings. */
@@ -323,9 +512,9 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private ball(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number, squash: number) {
-    const sxk = 1 + squash * 0.18;
-    const syk = 1 - squash * 0.18;
+  private ball(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number, squash: number, stretch: number) {
+    const sxk = (1 + squash * 0.18) * (1 - stretch * 0.5);
+    const syk = (1 - squash * 0.18) * (1 + stretch);
     ctx.save();
     ctx.translate(x, y + r * (1 - syk));
     ctx.scale(sxk, syk);

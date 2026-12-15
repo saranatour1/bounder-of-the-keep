@@ -145,8 +145,8 @@ export function opening(): string[][] {
   return [column({ h: ROWS - 2 }), ...flat(7), column({ ring: FLOOR - 1 }), ...flat(3)];
 }
 
-/** One stretch of course for the given index. */
-export function stretch(index: number): string[][] {
+/** One stretch of course for the given index. With `swarm`, fliers hang over the gaps too. */
+export function stretch(index: number, swarm = false): string[][] {
   const d = index / 2;
   const gap = Math.max(1, 4 - Math.floor(d / 2));
   const cols: string[][] = [];
@@ -155,6 +155,7 @@ export function stretch(index: number): string[][] {
   for (let i = 0; i < count; i++) {
     cols.push(...pick(pieces.filter((p) => p.min <= d)).make(d));
     cols.push(...flat(gap));
+    if (swarm) cols.push(column({ flier: { row: FLOOR - 2 - (i % 2), kind: i % 2 ? "w" : "v" } }), ...flat(2));
   }
   return cols;
 }
