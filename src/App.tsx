@@ -100,7 +100,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, guest.key]);
 
-  const onRunEnd = (run: { score: number; distance: number }) => {
+  const onRunEnd = (run: { score: number; distance: number; time: number }) => {
     const key = isAuthenticated ? undefined : guest.ensure();
     // Ask for a name once, on the first game over in this browser.
     const ask = !isAuthenticated && load(PROMPTED_KEY) === null;

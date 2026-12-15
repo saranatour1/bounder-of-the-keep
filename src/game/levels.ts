@@ -72,7 +72,8 @@ const pieces: { min: number; make: (d: number) => string[][] }[] = [
   {
     min: 1,
     make: (d) => {
-      const n = Math.min(4, 1 + Math.floor(d / 2));
+      // Three at most: a fourth leaves a takeoff window of about 40 ms at full speed.
+      const n = Math.min(3, 1 + Math.floor(d / 2));
       const mid = Math.floor(n / 2);
       return [column({}), ...Array.from({ length: n }, (_, i) => column({ spike: true, ring: i === mid ? FLOOR - 3 : undefined })), column({})];
     },
@@ -118,7 +119,7 @@ const pieces: { min: number; make: (d: number) => string[][] }[] = [
   {
     min: 2,
     make: (d) => {
-      const n = Math.min(4, 2 + Math.floor(d / 3));
+      const n = Math.min(3, 2 + Math.floor(d / 3));
       return [
         column({ ramp: "/" }),
         column({ h: 1, ramp: "/" }),
@@ -171,6 +172,12 @@ const pieces: { min: number; make: (d: number) => string[][] }[] = [
       column({ h: 5 }),
       column({ h: 3 }),
       column({ h: 1 }),
+      column({}),
+      // A pin under a low hood on the way out: the big ball can't bounce over it, so it always
+      // leaves small and the spikes that follow stay fair.
+      column({ ceil: 6 }),
+      column({ ceil: 6, pin: true }),
+      column({ ceil: 6 }),
       column({}),
     ],
   },

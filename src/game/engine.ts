@@ -10,6 +10,11 @@ const MAX_SPEED = 6.5;
 const FRICTION = 11;
 const RESTITUTION = 0.5;
 const BOUNCE_MIN = 4.5;
+/**
+ * Ramps: a ball rolling into one keeps its speed and follows the slope, and while you push
+ * uphill the slope only pulls back with this share of gravity, so a rolling ball can climb.
+ */
+const RAMP_GRIP = 0.45;
 /** Forgiveness: a jump still counts just after rolling off a ledge, or just before landing. */
 const COYOTE = 0.09;
 const JUMP_BUFFER = 0.12;
@@ -104,6 +109,9 @@ export class Game {
   spawnX = 0;
   spawnY = 0;
   grounded = false;
+  /** Set while the ball rolls on a ramp: the slope's normal, and how long ago it touched. */
+  slopeNx = 0;
+  slopeT = 0;
   lives = 3;
   rings = 0;
   score = 0;
@@ -329,6 +337,7 @@ export class Game {
     this.time += h;
     this.flapT += h;
     this.shield = Math.max(0, this.shield - h);
+    this.slopeT = Math.max(0, this.slopeT - h);
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
@@ -416,7 +425,9 @@ export class Game {
     }
     // Updraft wells: a big ball is light enough to be carried up; a small one only slows.
     const lift = this.inUpdraft() ? (this.big ? -GRAVITY * 2.3 : -GRAVITY * 0.35) : 0;
-    this.vy = Math.min(this.vy + (gravity + lift) * h, 22);
+    // Pushing up a ramp: the slope holds part of the ball's weight, so the climb doesn't stall.
+    const climbing = this.slopeT > 0 && dir !== 0 && dir * this.slopeNx < 0;
+    this.vy = Math.min(this.vy + (gravity * (climbing ? RAMP_GRIP : 1) + lift) * h, 22);
     if (lift && this.big) {
       // Air drag in the well, so a falling ball is caught softly and rises at an easy pace.
       this.vy *= 1 - Math.min(1, h * 3);
@@ -492,11 +503,23 @@ export class Game {
   }
 
   /** Push the ball out along (nx, ny) by pen tiles and bounce off that surface. */
-  private resolve(nx: number, ny: number, pen: number) {
+  private resolve(nx: number, ny: number, pen: number, ramp = false) {
     this.x += nx * pen;
     this.y += ny * pen;
     const vn = this.vx * nx + this.vy * ny;
-    if (vn < 0) {
+    const speed = Math.hypot(this.vx, this.vy);
+    if (ramp && ny < -0.5 && this.twist !== "flight") {
+      this.slopeNx = nx;
+      this.slopeT = 0.05;
+    }
+    if (ramp && ny < -0.5 && vn < 0 && -vn < speed * 0.75 && this.twist !== "flight") {
+      // Rolling onto a slope: turn along it and keep the speed, instead of bouncing off it like a wall.
+      const tx = -ny;
+      const ty = nx;
+      const along = Math.sign(this.vx * tx + this.vy * ty) || 1;
+      this.vx = along * speed * tx;
+      this.vy = along * speed * ty;
+    } else if (vn < 0) {
       const hard = -vn > BOUNCE_MIN;
       const e = hard ? RESTITUTION : 0;
       this.vx -= (1 + e) * vn * nx;
@@ -547,8 +570,8 @@ export class Game {
       nx /= d;
       ny /= d;
     }
-    if (inside) this.resolve(-nx, -ny, this.r + d);
-    else this.resolve(nx, ny, this.r - d);
+    if (inside) this.resolve(-nx, -ny, this.r + d, true);
+    else this.resolve(nx, ny, this.r - d, true);
   }
 
   private collide() {
