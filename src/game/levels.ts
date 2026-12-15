@@ -177,7 +177,8 @@ export function flightStretch(index: number): { flight: string[][]; landing: str
     for (let s = 0; s < spacing; s++) flight.push(column({ spike: true }));
     // The gap drifts up or down by up to two rows from the last one. It's 3 rows tall.
     gapTop = Math.max(1, Math.min(5, gapTop + Math.floor(Math.random() * 5) - 2));
-    flight.push(column({ ceil: gapTop - 1, h: 6 - gapTop, ring: gapTop + 1 }));
+    // Walls are two bricks thick, like a real rampart.
+    flight.push(column({ ceil: gapTop - 1, h: 6 - gapTop }), column({ ceil: gapTop - 1, h: 6 - gapTop, ring: gapTop + 1 }));
   }
   for (let s = 0; s < spacing; s++) flight.push(column({ spike: true }));
   return { flight, landing: flat(5, { flag: true }) };

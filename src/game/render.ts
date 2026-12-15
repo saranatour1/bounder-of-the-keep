@@ -44,6 +44,62 @@ export class Renderer {
     return g;
   }
 
+  /**
+   * Bricks for one tile: two courses a tile, each brick a tile wide, every other course
+   * shifted half a brick. Positions come from the world grid, so the pattern runs on
+   * unbroken across tiles and segments.
+   */
+  private masonry(ctx: CanvasRenderingContext2D, x: number, y: number, tx: number, ty: number, tile: number) {
+    ctx.fillStyle = C.mortar;
+    ctx.fillRect(x, y, tile, tile);
+    const h = tile / 2;
+    const m = Math.max(1, tile * 0.035);
+    for (let k = 0; k < 2; k++) {
+      const course = ty * 2 + k;
+      const shift = course % 2 ? h : 0;
+      for (let j = -1; j <= 1; j++) {
+        const bx = x + j * tile - shift;
+        if (bx + tile < x || bx > x + tile) continue;
+        const by = y + k * h;
+        // A steady per-brick tint, so the wall isn't flat.
+        const seed = hash((tx + j) * 31 + course * 17 + (shift ? 7 : 0));
+        const g = ctx.createLinearGradient(bx, by, bx, by + h);
+        g.addColorStop(0, seed > 0.66 ? "#ff6a3a" : seed > 0.33 ? "#ff5a2a" : "#f9512a");
+        g.addColorStop(1, seed > 0.5 ? C.brickLo : "#b9270a");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.roundRect(bx + m, by + m, tile - m * 2, h - m * 2, tile * 0.05);
+        ctx.fill();
+        ctx.strokeStyle = "#ff9a6e99";
+        ctx.lineWidth = Math.max(1, tile * 0.02);
+        ctx.beginPath();
+        ctx.moveTo(bx + m * 2, by + m * 1.6);
+        ctx.lineTo(bx + tile - m * 2, by + m * 1.6);
+        ctx.stroke();
+      }
+    }
+  }
+
+  /** A dark rim only where a wall meets open air, with a lit lip along the top. */
+  private edges(ctx: CanvasRenderingContext2D, game: Game, x: number, y: number, tx: number, ty: number, tile: number) {
+    const open = (cx: number, cy: number) => {
+      if (cx < 0 || cy < 0 || cx >= game.w || cy >= game.h) return false;
+      const c = game.grid[cy][cx];
+      return c !== "#" && c !== "/" && c !== "\\";
+    };
+    const w = Math.max(1.5, tile * 0.05);
+    ctx.fillStyle = C.mortar;
+    if (open(tx, ty - 1)) {
+      ctx.fillRect(x, y, tile, w);
+      ctx.fillStyle = "#ffb08a";
+      ctx.fillRect(x, y + w, tile, Math.max(1, tile * 0.025));
+      ctx.fillStyle = C.mortar;
+    }
+    if (open(tx, ty + 1)) ctx.fillRect(x, y + tile - w, tile, w);
+    if (open(tx - 1, ty)) ctx.fillRect(x, y, w, tile);
+    if (open(tx + 1, ty)) ctx.fillRect(x + tile - w, y, w, tile);
+  }
+
   private segment(game: Game, index: number, tile: number) {
     const hit = this.segments.get(index);
     if (hit && hit.tile === tile && hit.version === game.tilesVersion) return hit.canvas;
@@ -76,23 +132,14 @@ export class Renderer {
         const x = (tx - first) * tile;
         const y = ty * tile;
         if (c === "#") {
-          // Red brick with a dark mortar edge, lit from the top left.
-          ctx.fillStyle = C.mortar;
-          ctx.fillRect(x, y, tile, tile);
-          const g = ctx.createLinearGradient(x, y, x + tile * 0.6, y + tile);
-          g.addColorStop(0, "#ff5a2a");
-          g.addColorStop(0.55, C.brick);
-          g.addColorStop(1, C.brickLo);
-          ctx.fillStyle = g;
+          // Solid masonry: neighbouring bricks join into one wall with staggered courses.
+          ctx.save();
           ctx.beginPath();
-          ctx.roundRect(x + inset, y + inset, tile - inset * 2, tile - inset * 2, r);
-          ctx.fill();
-          ctx.strokeStyle = "#ff9a6e";
-          ctx.lineWidth = Math.max(1, tile * 0.025);
-          ctx.beginPath();
-          ctx.moveTo(x + inset + r, y + inset + 1);
-          ctx.lineTo(x + tile - inset - r, y + inset + 1);
-          ctx.stroke();
+          ctx.rect(x, y, tile, tile);
+          ctx.clip();
+          this.masonry(ctx, x, y, tx, ty, tile);
+          ctx.restore();
+          this.edges(ctx, game, x, y, tx, ty, tile);
         } else if (c === "/" || c === "\\") {
           // A ramp: brick below the diagonal, with a light edge along the slope.
           const up = c === "/";
@@ -109,16 +156,15 @@ export class Renderer {
             }
             ctx.closePath();
           };
-          ctx.fillStyle = C.mortar;
+          ctx.save();
           tri(0);
-          ctx.fill();
-          const g = ctx.createLinearGradient(x, y, x + tile * 0.6, y + tile);
-          g.addColorStop(0, "#ff5a2a");
-          g.addColorStop(0.55, C.brick);
-          g.addColorStop(1, C.brickLo);
-          ctx.fillStyle = g;
-          tri(inset * 2);
-          ctx.fill();
+          ctx.clip();
+          this.masonry(ctx, x, y, tx, ty, tile);
+          ctx.restore();
+          ctx.strokeStyle = C.mortar;
+          ctx.lineWidth = Math.max(1.5, tile * 0.05);
+          tri(0);
+          ctx.stroke();
           ctx.strokeStyle = "#ff9a6e";
           ctx.lineWidth = Math.max(1, tile * 0.03);
           ctx.beginPath();
@@ -657,4 +703,9 @@ function easeInOut(t: number) {
 function easeOutBack(t: number) {
   const c = 1.6;
   return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
+}
+
+function hash(n: number) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
 }
