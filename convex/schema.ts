@@ -2,7 +2,13 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
-  users: defineTable({}),
+  // Passkey players get a row with no fields. Guests, who play without signing in, get a
+  // random name and are found by a hash of the secret key their browser keeps.
+  users: defineTable({
+    name: v.optional(v.string()),
+    named: v.optional(v.boolean()),
+    guestHash: v.optional(v.string()),
+  }).index("by_guest", ["guestHash"]),
   // One row per finished run. The leaderboard aggregate sorts these by score.
   scores: defineTable({
     userId: v.id("users"),

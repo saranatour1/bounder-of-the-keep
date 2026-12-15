@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Game, TWISTS, type Hud, type Input, type TwistKind } from "./engine";
 import { createLoop } from "./loop";
 import { Renderer } from "./render";
@@ -50,10 +50,11 @@ function HudBar({ hud }: { hud: Hud }) {
 
 export function GameView({
   onRunEnd,
-  saveNote,
+  afterRun,
 }: {
   onRunEnd: (run: { score: number; distance: number }) => void;
-  saveNote: string | null;
+  /** Shown on the game-over sheet: where the run landed, and the name prompt. */
+  afterRun: ReactNode;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<PaintCanvas>(null);
@@ -159,6 +160,7 @@ export function GameView({
       if (game.status !== "playing") return;
       e.preventDefault();
       inputRef.current[k] = true;
+      if (k === "jump" && !(e as { repeat?: boolean }).repeat) inputRef.current.tapped = true;
     };
     const up = (e: KeyboardEvent) => {
       const k = keys[e.code];
@@ -184,6 +186,7 @@ export function GameView({
       soundRef.current.unlock();
       if (gameRef.current?.status === "ready") gameRef.current.start();
       inputRef.current[k] = true;
+      if (k === "jump" && !(e as { repeat?: boolean }).repeat) inputRef.current.tapped = true;
     },
     onPointerUp: () => (inputRef.current[k] = false),
     onPointerCancel: () => (inputRef.current[k] = false),
@@ -252,7 +255,7 @@ export function GameView({
             <p>
               {hud.distance} m, {hud.rings} {hud.rings === 1 ? "hoop" : "hoops"}, stage {hud.stage}
             </p>
-            {saveNote && <p className="muted">{saveNote}</p>}
+            {afterRun}
             <button className="btn" autoFocus onClick={() => {
                 soundRef.current.unlock();
                 game?.restart();

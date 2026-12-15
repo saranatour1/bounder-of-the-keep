@@ -28,7 +28,7 @@ export const FLIER_RADIUS = 0.36;
 const LOOKAHEAD = 64;
 
 export type Status = "ready" | "playing" | "gameOver";
-export type Input = { left: boolean; right: boolean; jump: boolean };
+export type Input = { left: boolean; right: boolean; jump: boolean; /** Set on each press, so a tap shorter than a frame still counts. */ tapped?: boolean };
 export type Hud = {
   lives: number;
   rings: number;
@@ -328,7 +328,8 @@ export class Game {
     if (this.twist === "gale") this.vx -= (5 + 3 * Math.sin(this.time * 1.7)) * h;
     this.vx = Math.max(-maxSpeed, Math.min(maxSpeed, this.vx));
     // Coyote time and a jump buffer make the timing forgiving.
-    const pressed = this.input.jump && !this.jumpHeld;
+    const pressed = (this.input.jump && !this.jumpHeld) || !!this.input.tapped;
+    this.input.tapped = false;
     this.jumpHeld = this.input.jump;
     this.coyote = this.grounded ? COYOTE : Math.max(0, this.coyote - h);
     this.buffer = pressed ? JUMP_BUFFER : Math.max(0, this.buffer - h);

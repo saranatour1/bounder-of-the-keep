@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { components } from "./_generated/api";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { currentPlayer, ensurePlayer, findGuest, nameOf } from "./players";
 
 const MAX_SCORE = 10_000_000;
 const MAX_DISTANCE = 1_000_000;
@@ -32,10 +33,6 @@ async function playerRank(ctx: QueryCtx, score: number) {
   return (await players.count(ctx, { bounds: { lower: { key: score, inclusive: false } } })) + 1;
 }
 
-async function nameOf(ctx: QueryCtx, userId: Id<"users">) {
-  return (await ctx.runQuery(components.authUsername.public.getUsername, { userId })) ?? "A traveler";
-}
-
 /** Insert or raise a player's best, keeping the playerRanks aggregate in step. */
 async function recordBest(ctx: MutationCtx, run: { userId: Id<"users">; score: number; distance: number }) {
   const current = await ctx.db
@@ -54,13 +51,13 @@ async function recordBest(ctx: MutationCtx, run: { userId: Id<"users">; score: n
 }
 
 export const submitRun = mutation({
-  args: { score: v.number(), distance: v.number() },
-  returns: v.object({ rank: v.number(), best: v.boolean() }),
-  handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Sign in to save your score.");
+  args: { score: v.number(), distance: v.number(), guestKey: v.optional(v.string()) },
+  returns: v.object({ rank: v.number(), best: v.boolean(), name: v.string() }),
+  handler: async (ctx, { guestKey, ...args }) => {
     if (!Number.isInteger(args.score) || args.score < 0 || args.score > MAX_SCORE) throw new Error("Invalid score");
     if (!Number.isInteger(args.distance) || args.distance < 0 || args.distance > MAX_DISTANCE) throw new Error("Invalid distance");
+    // Signed in, or a guest: a guest gets a random name on the first run.
+    const userId = await ensurePlayer(ctx, guestKey);
     const id = await ctx.db.insert("scores", { userId, ...args });
     await runs.insert(ctx, (await ctx.db.get(id))!);
     const best = await recordBest(ctx, { userId, ...args });
@@ -68,7 +65,7 @@ export const submitRun = mutation({
       .query("bests")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique();
-    return { rank: await playerRank(ctx, mine!.score), best };
+    return { rank: await playerRank(ctx, mine!.score), best, name: await nameOf(ctx, userId) };
   },
 });
 
@@ -117,7 +114,7 @@ export const top = query({
 
 /** Totals for everyone, and the signed-in player's own rank. */
 export const stats = query({
-  args: {},
+  args: { guestKey: v.optional(v.string()) },
   returns: v.object({
     runs: v.number(),
     players: v.number(),
@@ -136,12 +133,12 @@ export const stats = query({
       }),
     ),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, { guestKey }) => {
     const totalRuns = await runs.count(ctx);
     const totalPlayers = await players.count(ctx);
     const average = totalRuns === 0 ? 0 : Math.round((await runs.sum(ctx)) / totalRuns);
     const base = { runs: totalRuns, players: totalPlayers, average };
-    const userId = await getAuthUserId(ctx);
+    const userId = await currentPlayer(ctx, guestKey);
     if (userId === null) return { ...base, mine: null };
     const best = await ctx.db
       .query("bests")
@@ -179,5 +176,68 @@ export const stats = query({
         next,
       },
     };
+  },
+});
+
+/**
+ * After a guest signs in with a passkey, move the guest's runs and best onto the account,
+ * so nothing is lost, and remove the guest.
+ */
+export const claimGuest = mutation({
+  args: { guestKey: v.string() },
+  returns: v.number(),
+  handler: async (ctx, { guestKey }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Sign in first.");
+    const guest = await findGuest(ctx, guestKey);
+    if (!guest || guest._id === userId) return 0;
+    let moved = 0;
+    const guestRuns = await ctx.db
+      .query("scores")
+      .withIndex("by_user_score", (q) => q.eq("userId", guest._id))
+      .collect();
+    for (const run of guestRuns) {
+      await ctx.db.patch(run._id, { userId });
+      await runs.replace(ctx, run, (await ctx.db.get(run._id))!);
+      moved++;
+    }
+    const best = await ctx.db
+      .query("bests")
+      .withIndex("by_user", (q) => q.eq("userId", guest._id))
+      .unique();
+    if (best) {
+      await players.delete(ctx, best);
+      await ctx.db.delete(best._id);
+      await recordBest(ctx, { userId, score: best.score, distance: best.distance });
+    }
+    await ctx.db.delete(guest._id);
+    return moved;
+  },
+});
+
+/** Moderation: take a player and all their runs off the board (run from the dashboard or CLI). */
+export const removePlayer = internalMutation({
+  args: { userId: v.id("users") },
+  returns: v.number(),
+  handler: async (ctx, { userId }) => {
+    const all = await ctx.db
+      .query("scores")
+      .withIndex("by_user_score", (q) => q.eq("userId", userId))
+      .collect();
+    for (const run of all) {
+      await runs.delete(ctx, run);
+      await ctx.db.delete(run._id);
+    }
+    const best = await ctx.db
+      .query("bests")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    if (best) {
+      await players.delete(ctx, best);
+      await ctx.db.delete(best._id);
+    }
+    const user = await ctx.db.get(userId);
+    if (user?.guestHash) await ctx.db.delete(userId);
+    return all.length;
   },
 });

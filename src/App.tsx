@@ -1,61 +1,238 @@
-import { useState } from "react";
-import { Authenticated, AuthLoading, Unauthenticated, useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useSignInWithUsernamePasskey } from "@convex-dev/auth/methods/username-passkey/react";
 import { api } from "../convex/_generated/api";
 import { GameView } from "./game/Game";
 
+const GUEST_KEY = "rr-guest";
+const PROMPTED_KEY = "rr-name-asked";
+
+function load(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function save(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the guest lasts for this visit only.
+  }
+}
+
+/** A secret key this browser keeps so a guest's runs stay theirs. Made on the first run. */
+function useGuestKey() {
+  const [key, setKey] = useState<string | null>(() => load(GUEST_KEY));
+  const ensure = () => {
+    if (key) return key;
+    const next = crypto.randomUUID();
+    save(GUEST_KEY, next);
+    setKey(next);
+    return next;
+  };
+  const clear = () => {
+    save(GUEST_KEY, null);
+    setKey(null);
+  };
+  return { key, ensure, clear };
+}
+
+function useNarrow() {
+  const query = "(max-width: 760px)";
+  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
+
+type RunResult =
+  | { status: "saving" }
+  | { status: "saved"; rank: number; best: boolean; name: string; ask: boolean }
+  | { status: "error" };
+
 export default function App() {
   const submitRun = useMutation(api.scores.submitRun);
-  const { isAuthenticated } = useConvexAuth();
-  const [saveNote, setSaveNote] = useState<string | null>(null);
+  const claimGuest = useMutation(api.scores.claimGuest);
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const guest = useGuestKey();
+  const guestKey = guest.key ?? undefined;
+  const player = useQuery(api.users.player, isLoading ? "skip" : { guestKey });
+  const [result, setResult] = useState<RunResult | null>(null);
+  // On a phone the game-over sheet is small, so the name prompt opens under the game instead.
+  const narrow = useNarrow();
+  const askHere = result?.status === "saved" && result.ask && !!player?.guest && !player.named;
+
+  // A guest who signs in with a passkey keeps their runs: move them onto the account.
+  useEffect(() => {
+    if (!isAuthenticated || !guest.key) return;
+    const key = guest.key;
+    claimGuest({ guestKey: key }).then(
+      () => guest.clear(),
+      () => {},
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, guest.key]);
 
   const onRunEnd = (run: { score: number; distance: number }) => {
-    if (!isAuthenticated) {
-      setSaveNote("Sign in at the top to post your runs.");
-      return;
-    }
-    setSaveNote("Posting your run...");
-    submitRun(run).then(
-      (r) => setSaveNote(`Posted. This run ranks #${r.rank}${r.best ? ", your best yet." : "."}`),
-      () => setSaveNote("Couldn't post this run."),
+    const key = isAuthenticated ? undefined : guest.ensure();
+    // Ask for a name once, on the first game over in this browser.
+    const ask = !isAuthenticated && load(PROMPTED_KEY) === null;
+    if (ask) save(PROMPTED_KEY, "1");
+    setResult({ status: "saving" });
+    submitRun({ ...run, guestKey: key }).then(
+      (r) => setResult({ status: "saved", ...r, ask }),
+      () => setResult({ status: "error" }),
     );
   };
 
+  const afterRun: ReactNode =
+    result === null ? null : result.status === "saving" ? (
+      <p className="muted">Posting your run...</p>
+    ) : result.status === "error" ? (
+      <p className="muted">Couldn't post this run.</p>
+    ) : (
+      <>
+        <p className="run-note">
+          {result.best ? "Your best yet. " : ""}
+          You're <em>#{result.rank}</em> on the public ranking as <strong>{player?.name ?? result.name}</strong>.
+        </p>
+        {askHere && guestKey && player && (narrow ? (
+          <p className="run-note">Pick your name just below the game.</p>
+        ) : (
+          <NameForm guestKey={guestKey} current={player.name} compact />
+        ))}
+      </>
+    );
+
   return (
     <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <i className="brand-ball" aria-hidden="true" />
-          <h1>
-            Rampart <em>Rebound</em>
-          </h1>
-        </div>
-        <div className="account">
-          <AuthLoading>
-            <p className="muted">Checking your pass...</p>
-          </AuthLoading>
-          <Unauthenticated>
-            <SignIn />
-          </Unauthenticated>
-          <Authenticated>
-            <Account />
-          </Authenticated>
-        </div>
-      </header>
-
+      <h1 className="visually-hidden">Rampart Rebound</h1>
       <main className="main">
-        <GameView onRunEnd={onRunEnd} saveNote={saveNote} />
-        <Hall />
+        <GameView onRunEnd={onRunEnd} afterRun={afterRun} />
+        {(isAuthenticated || player) && <PlayerBar key={askHere && narrow ? "ask" : "bar"} player={player ?? null} guestKey={guestKey} open={askHere && narrow} />}
+        <Hall guestKey={guestKey} />
       </main>
     </div>
   );
 }
 
-function Hall() {
+type Player = NonNullable<ReturnType<typeof useQuery<typeof api.users.player>>>;
+
+/** Shown once someone has played: who they are, and how to rename, save or sign out. */
+function PlayerBar({ player, guestKey, open }: { player: Player | null; guestKey: string | undefined; open: boolean }) {
+  const { signOut } = useAuthActions();
+  const [editing, setEditing] = useState(open);
+  if (!player) return null;
+  return (
+    <section className="playerbar" aria-label="Your player">
+      <div className="playerbar-row">
+        <i className="brand-ball" aria-hidden="true" />
+        <p>
+          Playing as <em>{player.name}</em>
+          {player.guest && <span className="muted"> (guest)</span>}
+        </p>
+        {player.guest ? (
+          <button type="button" className="btn btn-quiet" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            {editing ? "Close" : "Change name or save"}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-quiet" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        )}
+      </div>
+      {player.guest && editing && guestKey && (
+        <NameForm guestKey={guestKey} current={player.name} onDone={() => setEditing(false)} />
+      )}
+    </section>
+  );
+}
+
+/** Pick a name for the board, or save it with a passkey to keep it on every device. */
+function NameForm({
+  guestKey,
+  current,
+  compact = false,
+  onDone,
+}: {
+  guestKey: string;
+  current: string;
+  compact?: boolean;
+  onDone?: () => void;
+}) {
+  const id = useId();
+  const rename = useMutation(api.users.renameGuest);
+  const { signIn, pending, autofill } = useSignInWithUsernamePasskey(api.auth);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const chosen = name.trim() || current;
+
+  return (
+    <form
+      className={compact ? "nameform nameform-compact" : "nameform"}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        const r = await rename({ guestKey, name: chosen });
+        if (!r.ok) setError(r.error);
+        else onDone?.();
+      }}
+    >
+      <label htmlFor={id}>{compact ? "Pick your name for the board, or keep this one" : "Your name on the board"}</label>
+      <div className="nameform-row">
+        <input
+          id={id}
+          type="text"
+          placeholder={current}
+          value={name}
+          maxLength={24}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="username webauthn"
+        />
+        <button type="submit" className="btn">
+          Keep name
+        </button>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={async () => {
+            setError(null);
+            const r = await signIn({ username: chosen });
+            if (r.status !== "complete") setError(describeError(r.userError));
+            else onDone?.();
+          }}
+        >
+          {pending ? "Waiting for your passkey..." : "Save with a passkey"}
+        </button>
+      </div>
+      <p className="muted nameform-hint">
+        A passkey keeps your name and runs on every device. Have one already? Type your name and choose the passkey button; these runs come with you.
+      </p>
+      {error !== null && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {autofill.lastError !== null && (
+        <p role="alert" className="error">
+          {describeError(autofill.lastError)}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function Hall({ guestKey }: { guestKey: string | undefined }) {
   const top = useQuery(api.scores.top);
-  const stats = useQuery(api.scores.stats);
-  const { isAuthenticated } = useConvexAuth();
+  const stats = useQuery(api.scores.stats, { guestKey });
   const mine = stats?.mine ?? null;
   const mineShown = !!mine && !!top?.rows.some((r) => r.userId === mine.userId);
   return (
@@ -70,7 +247,7 @@ function Hall() {
         )}
       </div>
       <div className="hall-grid">
-        <MyRank signedIn={isAuthenticated} mine={mine} />
+        <MyRank mine={mine} />
         {top === undefined ? (
           <p className="muted">Loading the ranking...</p>
         ) : top.rows.length === 0 ? (
@@ -128,19 +305,12 @@ function Hall() {
 
 type Mine = NonNullable<NonNullable<ReturnType<typeof useQuery<typeof api.scores.stats>>>["mine"]>;
 
-function MyRank({ signedIn, mine }: { signedIn: boolean; mine: Mine | null }) {
-  if (!signedIn)
-    return (
-      <div className="myrank myrank-empty">
-        <span className="tile-label">My rank</span>
-        <p>Sign in at the top and finish a run to get a public rank.</p>
-      </div>
-    );
+function MyRank({ mine }: { mine: Mine | null }) {
   if (!mine)
     return (
       <div className="myrank myrank-empty">
         <span className="tile-label">My rank</span>
-        <p>Finish a run to get on the board.</p>
+        <p>Finish a run to get on the board. No sign-in needed: you'll get a name you can change later.</p>
       </div>
     );
   return (
@@ -213,61 +383,3 @@ function describeError(userError: UserError): string {
   }
 }
 
-function SignIn() {
-  const { signIn, pending, autofill } = useSignInWithUsernamePasskey(api.auth);
-  const [username, setUsername] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  return (
-    <form
-      className="signin"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError(null);
-        const result = await signIn({ username });
-        if (result.status !== "complete") setError(describeError(result.userError));
-      }}
-    >
-      <label htmlFor="username" className="visually-hidden">
-        Player name
-      </label>
-      <input
-        id="username"
-        type="text"
-        placeholder="Player name"
-        value={username}
-        onChange={(e) => setUsername(e.target.value)}
-        autoComplete="username webauthn"
-        required
-      />
-      <button type="submit" className="btn">
-        {pending ? "Signing in..." : "Sign in with a passkey"}
-      </button>
-      {error !== null && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {autofill.lastError !== null && (
-        <p role="alert" className="error">
-          {describeError(autofill.lastError)}
-        </p>
-      )}
-    </form>
-  );
-}
-
-function Account() {
-  const me = useQuery(api.users.me);
-  const { signOut } = useAuthActions();
-  return (
-    <div className="signed-in">
-      <span>
-        Playing as <em>{me?.username ?? "..."}</em>
-      </span>
-      <button type="button" className="btn btn-quiet" onClick={() => void signOut()}>
-        Sign out
-      </button>
-    </div>
-  );
-}
