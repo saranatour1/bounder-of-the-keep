@@ -74,7 +74,8 @@ export default function App() {
     setLevelNote("Saving...");
     clearLevel({ guestKey: key, level: c.level, score: c.score, time: c.time }).then(
       (r) => setLevelNote(r.newBest ? "New best for this level. The next one is open." : "Saved. The next one is open."),
-      () => setLevelNote("Couldn't save this result."),
+      (e: unknown) =>
+        setLevelNote(String(e).includes("locked") ? "A preview: results save once the levels before it are cleared." : "Couldn't save this result."),
     );
   };
   // On a phone the game-over sheet is small, so the name prompt opens under the game instead.

@@ -78,10 +78,11 @@ const bobbers = (n: number) => {
   return cols;
 };
 const patrol = () => [column({}), column({ spike: true }), column({ spike: true, flier: { row: FLOOR - 4, kind: "w" } }), column({ spike: true }), column({})];
-const gate = () => [column({}), column({ gate: true }), column({}), column({ h: ROWS - 2 })];
+// The gate, then a solid rampart to the end of the world so nothing past it looks unfinished.
+const gate = () => [column({}), column({ gate: true }), column({}), ...Array.from({ length: 16 }, () => column({ h: ROWS - 2 }))];
 const night = (...parts: Part[]): Part => ({ zone: "night", parts });
 /** A flying stretch, as hard as the endless one at the given stretch index. */
-const flight = (index: number): Part => ({ zone: "flight", parts: [flightStretch(index).flight] });
+const flight = (index: number, walls?: number): Part => ({ zone: "flight", parts: [flightStretch(index, walls).flight] });
 
 function build(name: string, goal: string, parts: Part[]): Level {
   const columns: string[][] = [column({ h: ROWS - 2 }), ...run(3)];
@@ -106,18 +107,18 @@ export function levels(): Level[] {
       run(4), hoop(), run(2), steps(), run(3), rampHill(), run(2), spikes(2), run(3), flag(), run(2),
       squeeze(5), run(3), hoop(), launch(3), run(4),
     ]),
-    build("Bellows Yard", "Puff up at the bellows to ride the updrafts, and let the air out to fit the tunnels.", [
+    build("Bellows Yard", "Puff up at the bellows to ride the updrafts, let the air out to fit the tunnels, then take wing at the end.", [
       run(4), hoop(), run(2), climb(), run(3), floatPit(4), run(2), flag(), squeeze(6), run(3), bobbers(1), run(2),
-      climb(5), run(3),
+      climb(5), run(2), flag(), flight(4, 3), run(2), flag(), run(3),
     ]),
     build("The Long Wall", "Fliers knock the air out of a big ball, and pop a small one.", [
       run(3), spikes(3), run(2), stones(2), run(2), [column({ bellows: true }), column({})], bobbers(2),
-      floatPit(5), run(2), flag(), patrol(), run(2), climb(5), squeeze(6), run(2), life(), launch(4), run(3),
+      floatPit(5), run(2), flag(), patrol(), run(2), climb(5), squeeze(6), run(2), life(), launch(4), run(2), flag(), flight(8, 5), run(2), flag(), run(3),
     ]),
     build("Night Watch", "The lamps go out halfway. Follow the glow of the hoops.", [
       run(4), hoop(), flag(), run(2),
       night(steps(), run(2), bobbers(1), climb(5), floatPit(4), run(2), squeeze(5), run(2), spikes(3)),
-      run(3), flag(), patrol(), run(3),
+      run(3), flag(), patrol(), run(2), flight(10, 6), run(2), flag(), run(3),
     ]),
     build("Over the Battlements", "Climb the rampart, then take wing over the walls.", [
       run(4), climb(5), run(2), floatPit(5), run(2), flag(), squeeze(6), run(3), flag(), run(2),

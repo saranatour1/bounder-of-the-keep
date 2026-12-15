@@ -115,6 +115,8 @@ export function GameView({
     // ?level=2 previews a level (1-based) without unlocking it; results only save once it is open.
     const lv = Number(new URLSearchParams(window.location.search).get("level"));
     if (Number.isInteger(lv) && lv >= 1 && lv <= levelList.length) game.loadLevel(levels()[lv - 1], lv - 1);
+    // ?debug exposes the game for automated play-throughs and screenshots.
+    if (new URLSearchParams(window.location.search).has("debug")) (window as unknown as { __rampart?: Game }).__rampart = game;
     game.onSound = (kind, strength) => soundRef.current.play(kind, strength);
     setHud(game.hud());
 

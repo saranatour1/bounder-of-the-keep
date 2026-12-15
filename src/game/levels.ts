@@ -204,9 +204,9 @@ export function stretch(index: number, swarm = false): string[][] {
  * hoop in the gap. Spikes line the floor between walls, so you have to stay up.
  * Returns the flying part and a flat landing strip to roll out onto.
  */
-export function flightStretch(index: number): { flight: string[][]; landing: string[][] } {
+export function flightStretch(index: number, wallCount?: number): { flight: string[][]; landing: string[][] } {
   const d = index / 2;
-  const walls = 6 + Math.min(4, Math.floor(d / 3));
+  const walls = wallCount ?? 6 + Math.min(4, Math.floor(d / 3));
   const spacing = Math.max(4, 6 - Math.floor(d / 6));
   // A short run-up to start flapping before the first spikes.
   const flight: string[][] = flat(6);
