@@ -155,6 +155,7 @@ export class Renderer {
     gale: [[184, 196, 208], [140, 158, 176], [104, 122, 142]],
     rush: [[255, 226, 178], [255, 184, 140], [240, 128, 104]],
     swarm: [[214, 232, 200], [168, 206, 170], [128, 176, 150]],
+    flight: [[255, 238, 210], [206, 222, 246], [160, 190, 234]],
   };
   private sky: [number, number, number][] = Renderer.SKIES.day.map((c) => [...c] as [number, number, number]);
   private trail: { x: number; y: number }[] = [];

@@ -159,3 +159,25 @@ export function stretch(index: number, swarm = false): string[][] {
   }
   return cols;
 }
+
+/**
+ * A flight stretch: brick walls from floor to ceiling, each with a gap to fly through and a
+ * hoop in the gap. Spikes line the floor between walls, so you have to stay up.
+ * Returns the flying part and a flat landing strip to roll out onto.
+ */
+export function flightStretch(index: number): { flight: string[][]; landing: string[][] } {
+  const d = index / 2;
+  const walls = 6 + Math.min(4, Math.floor(d / 3));
+  const spacing = Math.max(4, 6 - Math.floor(d / 6));
+  // A short run-up to start flapping before the first spikes.
+  const flight: string[][] = flat(6);
+  let gapTop = 3;
+  for (let w = 0; w < walls; w++) {
+    for (let s = 0; s < spacing; s++) flight.push(column({ spike: true }));
+    // The gap drifts up or down by up to two rows from the last one. It's 3 rows tall.
+    gapTop = Math.max(1, Math.min(5, gapTop + Math.floor(Math.random() * 5) - 2));
+    flight.push(column({ ceil: gapTop - 1, h: 6 - gapTop, ring: gapTop + 1 }));
+  }
+  for (let s = 0; s < spacing; s++) flight.push(column({ spike: true }));
+  return { flight, landing: flat(5, { flag: true }) };
+}

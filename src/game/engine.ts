@@ -1,4 +1,4 @@
-import { opening, ROWS, stretch } from "./levels";
+import { flightStretch, opening, ROWS, stretch } from "./levels";
 import type { SoundKind } from "./sound";
 
 /** Physics constants, in tiles and seconds. */
@@ -15,6 +15,13 @@ const JUMP_BUFFER = 0.12;
 /** Squash and stretch is a damped spring, so the ball wobbles back instead of snapping. */
 const SQUASH_K = 360;
 const SQUASH_DAMP = 20;
+/** Flight: the wall scrolls you forward and every tap is a flap. */
+const FLY_SPEED = 5;
+const FLAP = 8.6;
+const FLY_GRAVITY = 24;
+const FLY_MAX_FALL = 11;
+/** Flight joins the twists from this stretch on, and the first one is guaranteed there. */
+const FLIGHT_FROM = 10;
 export const RADIUS = 0.42;
 /** Half the hoop's height, in tiles: tall enough for the ball to pass through. */
 export const HOOP_HALF = 0.62;
@@ -40,7 +47,7 @@ export type Hud = {
   twist: TwistKind | null;
   banner: { title: string; sub: string } | null;
 };
-export type TwistKind = "night" | "gale" | "moon" | "swarm" | "rush";
+export type TwistKind = "night" | "gale" | "moon" | "swarm" | "rush" | "flight";
 /** Twists: two-stretch surprises that change the run, each with a line of story. */
 export const TWISTS: Record<TwistKind, { title: string; sub: string }> = {
   night: { title: "Night falls on the rampart", sub: "The lamps are out. Roll by the glow of the hoops." },
@@ -48,6 +55,7 @@ export const TWISTS: Record<TwistKind, { title: string; sub: string }> = {
   moon: { title: "The old moon rises", sub: "It pulls on everything up here. Bounces float." },
   swarm: { title: "The bugs have woken", sub: "A whole swarm. Land on their heads." },
   rush: { title: "The wall tilts downhill", sub: "Faster now. Much faster." },
+  flight: { title: "The wind lifts you off the wall", sub: "Tap to flap. Thread the gaps, and keep off the spikes." },
 };
 export type Particle = { x: number; y: number; vx: number; vy: number; t: number; life: number; color: string; size: number; g: number };
 export type Popup = { x: number; y: number; text: string; t: number };
@@ -102,6 +110,7 @@ export class Game {
   twist: TwistKind | null = null;
   banner: { title: string; sub: string; t: number } | null = null;
   private lastTwist: TwistKind | null = null;
+  private flown = false;
   /** Preview a twist from the start of the run (the page's ?twist= parameter). */
   previewTwist: TwistKind | null = null;
   /** Set by the view to hear game events. */
@@ -158,11 +167,24 @@ export class Game {
   private ensureAhead() {
     while (this.w < this.x + LOOKAHEAD) {
       const i = this.stretches;
-      if (i >= 5 && (i - 5) % 5 === 0) {
-        const kinds = (Object.keys(TWISTS) as TwistKind[]).filter((k) => k !== this.lastTwist);
-        const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const previewFlight = this.previewTwist === "flight" && i === 1;
+      if (previewFlight || (i >= 5 && (i - 5) % 5 === 0)) {
+        const kinds = (Object.keys(TWISTS) as TwistKind[]).filter(
+          (k) => k !== this.lastTwist && (k !== "flight" || i >= FLIGHT_FROM),
+        );
+        const firstFlight = i === FLIGHT_FROM && !this.flown;
+        const kind = previewFlight || firstFlight ? "flight" : kinds[Math.floor(Math.random() * kinds.length)];
         this.lastTwist = kind;
         const x0 = this.w;
+        if (kind === "flight") {
+          // One flying stretch, then a landing strip outside the zone to roll out onto.
+          this.flown = true;
+          const { flight, landing } = flightStretch(this.stretches++);
+          this.append(flight);
+          this.zones.push({ kind, x0, x1: this.w });
+          this.append(landing);
+          continue;
+        }
         this.append(stretch(this.stretches++, kind === "swarm"));
         this.append(stretch(this.stretches++, kind === "swarm"));
         this.zones.push({ kind, x0, x1: this.w });
@@ -208,6 +230,7 @@ export class Game {
     this.comboTimer = 0;
     this.freeze = 0;
     this.lastTwist = null;
+    this.flown = false;
     this.append(opening());
     this.spawnX = 2.5;
     this.spawnY = ROWS - 1 - RADIUS;
@@ -220,7 +243,7 @@ export class Game {
     this.bursts = [];
     this.tilesVersion++;
     this.respawn();
-    if (this.previewTwist) this.zones.push({ kind: this.previewTwist, x0: 0, x1: this.w + 40 });
+    if (this.previewTwist && this.previewTwist !== "flight") this.zones.push({ kind: this.previewTwist, x0: 0, x1: this.w + 40 });
     this.ensureAhead();
   }
 
@@ -320,6 +343,13 @@ export class Game {
     const gravity = moon ? GRAVITY * 0.55 : GRAVITY;
     const maxSpeed = rush ? MAX_SPEED * 1.45 : MAX_SPEED;
     const dir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
+    const pressed = (this.input.jump && !this.jumpHeld) || !!this.input.tapped;
+    this.input.tapped = false;
+    this.jumpHeld = this.input.jump;
+    if (this.twist === "flight") {
+      this.fly(h, dir, pressed);
+      return;
+    }
     if (dir !== 0) this.vx += dir * (rush ? ACCEL * 1.4 : ACCEL) * h;
     else {
       const f = FRICTION * h * (this.grounded ? 1 : 0.25);
@@ -328,9 +358,6 @@ export class Game {
     if (this.twist === "gale") this.vx -= (5 + 3 * Math.sin(this.time * 1.7)) * h;
     this.vx = Math.max(-maxSpeed, Math.min(maxSpeed, this.vx));
     // Coyote time and a jump buffer make the timing forgiving.
-    const pressed = (this.input.jump && !this.jumpHeld) || !!this.input.tapped;
-    this.input.tapped = false;
-    this.jumpHeld = this.input.jump;
     this.coyote = this.grounded ? COYOTE : Math.max(0, this.coyote - h);
     this.buffer = pressed ? JUMP_BUFFER : Math.max(0, this.buffer - h);
     if ((this.buffer > 0 || this.input.jump) && this.coyote > 0) {
@@ -344,6 +371,28 @@ export class Game {
       this.onSound("jump");
     }
     this.vy = Math.min(this.vy + gravity * h, 22);
+    this.advance(h);
+  }
+
+  /**
+   * Flight: the ball is carried forward (left and right only nudge the pace), each tap is a
+   * flap, and there's no pause on the way in or out: the speed eases over.
+   */
+  private fly(h: number, dir: number, pressed: boolean) {
+    const target = FLY_SPEED + dir * 1.4;
+    this.vx += (target - this.vx) * Math.min(1, h * 3);
+    if (pressed) {
+      this.vy = -FLAP;
+      this.squashV -= 7;
+      this.emit(this.x - RADIUS * 0.6, this.y + RADIUS * 0.3, 5, "#fff6e8", 2.2, 3, 0.4, 0.07);
+      this.onSound("jump", 0.6);
+    }
+    this.vy = Math.min(this.vy + FLY_GRAVITY * h, FLY_MAX_FALL);
+    this.advance(h);
+  }
+
+  /** Move, collide, pick things up, and count the distance. Shared by rolling and flying. */
+  private advance(h: number) {
     this.x += this.vx * h;
     this.y += this.vy * h;
     this.angle += (this.vx * h) / RADIUS;
@@ -387,6 +436,8 @@ export class Game {
       }
     }
     if (ny < -0.6) this.grounded = true;
+    // Flying into the face of a wall costs a ball.
+    if (this.twist === "flight" && Math.abs(nx) > 0.7 && this.dying <= 0) this.die();
   }
 
   /** Circle against a convex polygon (a ramp triangle). */
@@ -534,6 +585,7 @@ export class Game {
   }
 
   private die() {
+    if (this.dying > 0 || this.status !== "playing") return;
     this.lives--;
     this.emit(this.x, this.y, 16, "#c0321f", 6, 18, 0.7, 0.11);
     this.freeze = 0.12;
