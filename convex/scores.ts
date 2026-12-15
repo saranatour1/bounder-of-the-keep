@@ -210,6 +210,16 @@ export const claimGuest = mutation({
       await ctx.db.delete(best._id);
       await recordBest(ctx, { userId, score: best.score, distance: best.distance });
     }
+    // Keep the better of each level result.
+    if (guest.levels?.length) {
+      const mine = (await ctx.db.get(userId))?.levels ?? [];
+      const merged = new Map(mine.map((l) => [l.level, l]));
+      for (const l of guest.levels) {
+        const m = merged.get(l.level);
+        merged.set(l.level, m ? { level: l.level, score: Math.max(m.score, l.score), time: Math.min(m.time, l.time) } : l);
+      }
+      await ctx.db.patch(userId, { levels: [...merged.values()].sort((a, b) => a.level - b.level) });
+    }
     await ctx.db.delete(guest._id);
     return moved;
   },

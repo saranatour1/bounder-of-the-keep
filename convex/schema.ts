@@ -8,6 +8,9 @@ export default defineSchema({
     name: v.optional(v.string()),
     named: v.optional(v.boolean()),
     guestHash: v.optional(v.string()),
+    // Best result for each cleared hand-built level. A handful of entries, so it lives here
+    // rather than in a table of its own.
+    levels: v.optional(v.array(v.object({ level: v.number(), score: v.number(), time: v.number() }))),
   }).index("by_guest", ["guestHash"]),
   // One row per finished run. The leaderboard aggregate sorts these by score.
   scores: defineTable({

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Game, TWISTS, type Hud, type Input, type TwistKind } from "./engine";
 import { createLoop } from "./loop";
+import { levels } from "./campaign";
 import { Renderer } from "./render";
 import { Sound } from "./sound";
 import { Switch } from "./Switch";
@@ -39,7 +40,7 @@ function HudBar({ hud }: { hud: Hud }) {
       </span>
       {hud.combo > 1 && <span key={hud.combo} className="hud-combo">Combo ×{Math.min(hud.combo, 5)}</span>}
       <span className="hud-level">
-        Stage {hud.stage} · {hud.distance} m
+        {hud.level ? `${hud.level.name} · ${hud.level.time} s` : `Stage ${hud.stage} · ${hud.distance} m`}
       </span>
       <span className="hud-score" aria-label={`Score ${hud.score}`}>
         {pad(hud.score)}
@@ -48,14 +49,31 @@ function HudBar({ hud }: { hud: Hud }) {
   );
 }
 
+export type LevelBest = { level: number; score: number; time: number };
+export type LevelClear = { level: number; score: number; time: number; rings: number };
+
 export function GameView({
   onRunEnd,
   afterRun,
+  progress,
+  onLevelClear,
+  afterLevel,
 }: {
   onRunEnd: (run: { score: number; distance: number }) => void;
   /** Shown on the game-over sheet: where the run landed, and the name prompt. */
   afterRun: ReactNode;
+  /** Best results per cleared level, from Convex. */
+  progress: LevelBest[];
+  onLevelClear: (clear: LevelClear) => void;
+  /** Shown on the level-cleared sheet. */
+  afterLevel: ReactNode;
 }) {
+  const levelList = useMemo(() => levels(), []);
+  const [picking, setPicking] = useState(false);
+  const pickingRef = useRef(false);
+  pickingRef.current = picking;
+  const onLevelClearRef = useRef(onLevelClear);
+  onLevelClearRef.current = onLevelClear;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<PaintCanvas>(null);
   const hudRef = useRef<HTMLDivElement>(null);
@@ -80,7 +98,11 @@ export function GameView({
       setHud(next);
       if (next.status === "gameOver" && !reported.current) {
         reported.current = true;
-        onRunEndRef.current({ score: next.score, distance: next.distance });
+        if (!next.level) onRunEndRef.current({ score: next.score, distance: next.distance });
+      }
+      if (next.status === "cleared" && !reported.current && next.level) {
+        reported.current = true;
+        onLevelClearRef.current({ level: next.level.index, score: next.score, time: next.level.time, rings: next.rings });
       }
       if (next.status === "playing") reported.current = false;
     });
@@ -90,6 +112,9 @@ export function GameView({
       game.previewTwist = preview as TwistKind;
       game.reset();
     }
+    // ?level=2 previews a level (1-based) without unlocking it; results only save once it is open.
+    const lv = Number(new URLSearchParams(window.location.search).get("level"));
+    if (Number.isInteger(lv) && lv >= 1 && lv <= levelList.length) game.loadLevel(levels()[lv - 1], lv - 1);
     game.onSound = (kind, strength) => soundRef.current.play(kind, strength);
     setHud(game.hud());
 
@@ -156,6 +181,7 @@ export function GameView({
       const k = keys[e.code];
       if (!k) return;
       soundRef.current.unlock();
+      if (pickingRef.current) return;
       if (game.status === "ready") game.start();
       if (game.status !== "playing") return;
       e.preventDefault();
@@ -230,38 +256,128 @@ export function GameView({
             </div>
           )}
         </div>
-        {hud?.status === "ready" && (
+        {hud?.status === "ready" && !picking && (
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
-            <h2 id="sheet-title">Rampart Rebound</h2>
-            <p>
-              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd> (or the buttons below on a phone).
-              Roll through golden hoops, ride the ramps, dodge spikes, and land on fliers to pop them. It never ends,
-              and it gets meaner.
-            </p>
-            <button className="btn" autoFocus onClick={() => {
-                soundRef.current.unlock();
-                game?.start();
-              }}>
-              Start rolling
-            </button>
+            <h2 id="sheet-title">{hud.level ? hud.level.name : "Rampart Rebound"}</h2>
+            {hud.level ? (
+              <p>{hud.level.goal}</p>
+            ) : (
+              <p>
+                Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd> (or the buttons below on a phone).
+                Roll through golden hoops, dodge spikes, and land on fliers to pop them. Bellows puff you up, pins let the
+                air out. The endless run never ends, and it gets meaner.
+              </p>
+            )}
+            <div className="sheet-actions">
+              <button className="btn" autoFocus onClick={() => {
+                  soundRef.current.unlock();
+                  game?.start();
+                }}>
+                {hud.level ? "Start the level" : "Start rolling"}
+              </button>
+              <button className="btn btn-quiet" onClick={() => setPicking(true)}>
+                Levels
+              </button>
+            </div>
           </div>
         )}
-        {hud?.status === "gameOver" && (
+        {picking && (
+          <div className="sheet sheet-levels" role="dialog" aria-labelledby="levels-title">
+            <h2 id="levels-title">Levels</h2>
+            <ol className="level-list">
+              {levelList.map((lv, i) => {
+                const best = progress.find((p) => p.level === i);
+                const open = i === 0 || progress.some((p) => p.level === i - 1);
+                return (
+                  <li key={lv.name} className={open ? "level-item" : "level-item level-locked"}>
+                    {open ? (
+                      <button
+                        className="level-pick"
+                        onClick={() => {
+                          setPicking(false);
+                          game?.loadLevel(levels()[i], i);
+                        }}
+                      >
+                        <span className="level-num">{i + 1}</span>
+                        <span className="level-name">{lv.name}</span>
+                        <span className="level-best">{best ? `${best.score} · ${best.time} s` : "Not cleared"}</span>
+                      </button>
+                    ) : (
+                      <div className="level-pick" aria-label={`${lv.name}, locked`}>
+                        <span className="level-num">{i + 1}</span>
+                        <span className="level-name">{lv.name}</span>
+                        <span className="level-best">Clear level {i} to open</span>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="sheet-actions">
+              <button className="btn btn-quiet" onClick={() => {
+                  setPicking(false);
+                  game?.loadLevel(null);
+                }}>
+                Endless run
+              </button>
+              <button className="btn btn-quiet" onClick={() => setPicking(false)}>
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+        {hud?.status === "cleared" && hud.level && !picking && (
+          <div className="sheet" role="dialog" aria-labelledby="sheet-title">
+            <h2 id="sheet-title">Through the gate</h2>
+            <p className="sheet-score">
+              <em>{pad(hud.score)}</em>
+            </p>
+            <p>
+              {hud.level.name}: {hud.level.time} s, {hud.rings} of {hud.level.ringsTotal} hoops
+            </p>
+            {afterLevel}
+            <div className="sheet-actions">
+              {hud.level.index + 1 < levelList.length && (
+                <button className="btn" autoFocus onClick={() => {
+                    const next = hud.level!.index + 1;
+                    game?.loadLevel(levels()[next], next);
+                    game?.start();
+                  }}>
+                  Next level
+                </button>
+              )}
+              <button className="btn btn-quiet" onClick={() => game?.restart()}>
+                Play again
+              </button>
+              <button className="btn btn-quiet" onClick={() => setPicking(true)}>
+                Levels
+              </button>
+            </div>
+          </div>
+        )}
+        {hud?.status === "gameOver" && !picking && (
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
             <h2 id="sheet-title">Out of balls</h2>
             <p className="sheet-score">
               <em>{pad(hud.score)}</em>
             </p>
             <p>
-              {hud.distance} m, {hud.rings} {hud.rings === 1 ? "hoop" : "hoops"}, stage {hud.stage}
+              {hud.level
+                ? `${hud.level.name}: ${hud.rings} of ${hud.level.ringsTotal} hoops`
+                : `${hud.distance} m, ${hud.rings} ${hud.rings === 1 ? "hoop" : "hoops"}, stage ${hud.stage}`}
             </p>
-            {afterRun}
-            <button className="btn" autoFocus onClick={() => {
-                soundRef.current.unlock();
-                game?.restart();
-              }}>
-              Roll again
-            </button>
+            {!hud.level && afterRun}
+            <div className="sheet-actions">
+              <button className="btn" autoFocus onClick={() => {
+                  soundRef.current.unlock();
+                  game?.restart();
+                }}>
+                {hud.level ? "Try again" : "Roll again"}
+              </button>
+              <button className="btn btn-quiet" onClick={() => setPicking(true)}>
+                Levels
+              </button>
+            </div>
           </div>
         )}
       </div>

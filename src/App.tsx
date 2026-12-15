@@ -66,6 +66,17 @@ export default function App() {
   const guestKey = guest.key ?? undefined;
   const player = useQuery(api.users.player, isLoading ? "skip" : { guestKey });
   const [result, setResult] = useState<RunResult | null>(null);
+  const clearLevel = useMutation(api.users.clearLevel);
+  const progress = useQuery(api.users.levelProgress, isLoading ? "skip" : { guestKey }) ?? [];
+  const [levelNote, setLevelNote] = useState<string | null>(null);
+  const onLevelClear = (c: { level: number; score: number; time: number }) => {
+    const key = isAuthenticated ? undefined : guest.ensure();
+    setLevelNote("Saving...");
+    clearLevel({ guestKey: key, level: c.level, score: c.score, time: c.time }).then(
+      (r) => setLevelNote(r.newBest ? "New best for this level. The next one is open." : "Saved. The next one is open."),
+      () => setLevelNote("Couldn't save this result."),
+    );
+  };
   // On a phone the game-over sheet is small, so the name prompt opens under the game instead.
   const narrow = useNarrow();
   const askHere = result?.status === "saved" && result.ask && !!player?.guest && !player.named;
@@ -116,7 +127,13 @@ export default function App() {
     <div className="shell">
       <h1 className="visually-hidden">Rampart Rebound</h1>
       <main className="main">
-        <GameView onRunEnd={onRunEnd} afterRun={afterRun} />
+        <GameView
+          onRunEnd={onRunEnd}
+          afterRun={afterRun}
+          progress={progress}
+          onLevelClear={onLevelClear}
+          afterLevel={levelNote && <p className="muted">{levelNote}</p>}
+        />
         {(isAuthenticated || player) && <PlayerBar key={askHere && narrow ? "ask" : "bar"} player={player ?? null} guestKey={guestKey} open={askHere && narrow} />}
         <Hall guestKey={guestKey} />
       </main>

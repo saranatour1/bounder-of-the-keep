@@ -8,11 +8,12 @@
  *        ^ spikes  C checkpoint  + extra ball
  *        / \ ramps (brick below the diagonal)
  *        v hovering flier  w patrolling flier (turned into enemies on load)
+ *        B bellows (puffs the ball up)  p pin (lets the air out)  u updraft (lifts a big ball)
  */
 export const ROWS = 10;
-const FLOOR = ROWS - 1;
+export const FLOOR = ROWS - 1;
 
-type Col = {
+export type Col = {
   h?: number;
   spike?: boolean;
   ring?: number;
@@ -24,10 +25,17 @@ type Col = {
   ramp?: "/" | "\\";
   /** A flier's starting row and kind. */
   flier?: { row: number; kind: "v" | "w" };
+  /** A bellows or a pin standing on the ground. */
+  bellows?: boolean;
+  pin?: boolean;
+  /** The level's end gate. */
+  gate?: boolean;
+  /** Fill every open tile of the column with a rising updraft. */
+  updraft?: boolean;
 };
 
 /** One column of tiles, top to bottom. `ring` is the hoop's row. */
-function column(c: Col): string[] {
+export function column(c: Col): string[] {
   const out = Array.from({ length: ROWS }, () => ".");
   out[0] = "#";
   out[FLOOR] = "#";
@@ -41,11 +49,15 @@ function column(c: Col): string[] {
   if (c.flag) out[top] = "C";
   if (c.ramp) out[top] = c.ramp;
   if (c.flier) out[c.flier.row] = c.flier.kind;
+  if (c.bellows) out[top] = "B";
+  if (c.pin) out[top] = "p";
+  if (c.gate) out[top] = "G";
+  if (c.updraft) for (let i = 1; i < FLOOR; i++) if (out[i] === ".") out[i] = "u";
   return out;
 }
 
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
-const flat = (n: number, extra: Col = {}) => Array.from({ length: n }, (_, i) => column(i === 0 ? extra : {}));
+export const flat = (n: number, extra: Col = {}) => Array.from({ length: n }, (_, i) => column(i === 0 ? extra : {}));
 
 /** Pieces, from gentle to mean. `d` is the difficulty, 0 and up. */
 const pieces: { min: number; make: (d: number) => string[][] }[] = [
@@ -133,6 +145,32 @@ const pieces: { min: number; make: (d: number) => string[][] }[] = [
       column({ spike: true }),
       column({ spike: true, flier: { row: FLOOR - 4, kind: "w" } }),
       column({ spike: true }),
+      column({}),
+    ],
+  },
+  // A low squeeze tunnel: only a small ball fits. A pin at the mouth lets the air out.
+  {
+    min: 1,
+    make: () => [
+      column({ pin: true }),
+      column({}),
+      ...Array.from({ length: 5 }, (_, i) => column({ ceil: 7, ring: i === 2 ? FLOOR - 1 : undefined })),
+      column({}),
+    ],
+  },
+  // A rampart too tall to jump: puff up at the bellows and ride the updraft over it.
+  {
+    min: 2,
+    make: () => [
+      column({ bellows: true }),
+      column({}),
+      column({ updraft: true }),
+      column({ updraft: true }),
+      column({ h: 5 }),
+      column({ h: 5, ring: FLOOR - 6 }),
+      column({ h: 5 }),
+      column({ h: 3 }),
+      column({ h: 1 }),
       column({}),
     ],
   },

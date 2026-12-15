@@ -211,6 +211,8 @@ export class Renderer {
   private nightK = 0;
   /** How far the wings are out: 0 folded away, 1 spread for flight. */
   private wingK = 0;
+  /** The drawn radius eases between small and big so the ball swells instead of popping. */
+  private rDraw = RADIUS;
 
   draw(ctx: CanvasRenderingContext2D, game: Game, width: number, height: number, dpr: number) {
     const calm = this.calm();
@@ -282,6 +284,10 @@ export class Renderer {
         if (c === "o") hoops.push([tx2, ty2]);
         else if (c === "+") this.ball(ctx, (tx2 + 0.5) * tile, (ty2 + 0.55) * tile, tile * 0.24, game.time * 1.3, 0, 0);
         else if (c === "C" || c === "c") this.flag(ctx, tx2, ty2, tile, c === "c", game.time, calm);
+        else if (c === "u") this.updraft(ctx, tx2, ty2, tile, game.time, calm);
+        else if (c === "B") this.bellows(ctx, tx2, ty2, tile, game.time, calm);
+        else if (c === "p") this.pin(ctx, tx2, ty2, tile);
+        else if (c === "G") this.gate(ctx, tx2, ty2, tile, game.time, calm);
       }
 
     // Hoops are drawn in two halves around the ball, so it rolls through them.
@@ -301,16 +307,18 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
+    this.rDraw += (game.r - this.rDraw) * towards(12);
+    const R = this.rDraw;
     if (game.dying <= 0) {
       // Soft contact shadow on whatever is below the ball, smaller the higher it flies.
       let fy = Math.floor(by);
       while (fy < game.h && !game.solid(Math.floor(bx), fy) && !"/\\".includes(game.grid[fy]?.[Math.floor(bx)] ?? "")) fy++;
-      const gap = Math.max(0, fy - (by + RADIUS));
+      const gap = Math.max(0, fy - (by + R));
       const shadowK = Math.max(0, 1 - gap / 4);
       if (shadowK > 0) {
         ctx.fillStyle = `rgba(60, 20, 8, ${0.28 * shadowK})`;
         ctx.beginPath();
-        ctx.ellipse(bx * tile, fy * tile, RADIUS * tile * (0.5 + 0.5 * shadowK), RADIUS * tile * 0.18, 0, 0, Math.PI * 2);
+        ctx.ellipse(bx * tile, fy * tile, R * tile * (0.5 + 0.5 * shadowK), R * tile * 0.18, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       // Faint trail when moving fast.
@@ -322,7 +330,7 @@ export class Renderer {
         ctx.globalAlpha = ((i + 1) / this.trail.length) * 0.18;
         ctx.fillStyle = C.red;
         ctx.beginPath();
-        ctx.arc(t.x * tile, t.y * tile, RADIUS * tile * (0.5 + (0.5 * (i + 1)) / this.trail.length), 0, Math.PI * 2);
+        ctx.arc(t.x * tile, t.y * tile, R * tile * (0.5 + (0.5 * (i + 1)) / this.trail.length), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.globalAlpha = 1;
@@ -338,9 +346,11 @@ export class Renderer {
         const down = p < 0.07 ? easeOutCubic(p / 0.07) : Math.max(0, 1 - easeInOut(Math.min(1, (p - 0.07) / 0.3)));
         stroke = 0.15 - down * 1.15 + Math.sin(game.time * 7) * 0.08 * (1 - down);
       }
-      const r = RADIUS * tile;
+      const r = this.rDraw * tile;
       if (wk > 0) this.wing(ctx, bx * tile + r * 0.12, by * tile, r, wk, stroke + 0.3, false);
+      if (game.shield > 0) ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(game.time * 18));
       this.ball(ctx, bx * tile, by * tile, r, ang, calm ? 0 : game.squash, this.stretchView);
+      ctx.globalAlpha = 1;
       if (wk > 0) this.wing(ctx, bx * tile - r * 0.05, by * tile + r * 0.05, r, wk, stroke, true);
     } else this.trail = [];
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "front");
@@ -504,6 +514,148 @@ export class Renderer {
   }
 
   /** A plum thistle-bug: spiky round body, one eye, flapping wings. */
+  /** The level's end: a plaster archway two tiles tall with a raised grille and a green pennant. */
+  private gate(ctx: CanvasRenderingContext2D, tx: number, ty: number, tile: number, time: number, calm: boolean) {
+    const x = tx * tile;
+    const base = (ty + 1) * tile;
+    const w = tile * 1.3;
+    const left = x + tile / 2 - w / 2;
+    const top = base - tile * 2.2;
+    ctx.save();
+    ctx.fillStyle = "#3d362a55";
+    ctx.fillRect(left + tile * 0.1, top + tile * 0.12, w, base - top);
+    // Posts and arch.
+    ctx.fillStyle = "#e7e2d8";
+    ctx.strokeStyle = "#3d362a";
+    ctx.lineWidth = Math.max(1.5, tile * 0.04);
+    ctx.beginPath();
+    ctx.moveTo(left, base);
+    ctx.lineTo(left, top + w / 2);
+    ctx.arc(left + w / 2, top + w / 2, w / 2, Math.PI, 0);
+    ctx.lineTo(left + w, base);
+    ctx.lineTo(left + w - tile * 0.22, base);
+    ctx.lineTo(left + w - tile * 0.22, top + w / 2);
+    ctx.arc(left + w / 2, top + w / 2, w / 2 - tile * 0.22, 0, Math.PI, true);
+    ctx.lineTo(left + tile * 0.22, base);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // A raised grille, just its teeth showing under the arch.
+    ctx.strokeStyle = "#12402f";
+    ctx.lineWidth = Math.max(1, tile * 0.035);
+    ctx.beginPath();
+    for (let i = 1; i <= 3; i++) {
+      const gx = left + tile * 0.22 + ((w - tile * 0.44) * i) / 4;
+      ctx.moveTo(gx, top + w * 0.25);
+      ctx.lineTo(gx, top + w * 0.62);
+    }
+    ctx.moveTo(left + tile * 0.24, top + w * 0.45);
+    ctx.lineTo(left + w - tile * 0.24, top + w * 0.45);
+    ctx.stroke();
+    // Pennant on top.
+    const wave = calm ? 0 : Math.sin(time * 4) * tile * 0.05;
+    ctx.strokeStyle = "#3d362a";
+    ctx.beginPath();
+    ctx.moveTo(left + w / 2, top);
+    ctx.lineTo(left + w / 2, top - tile * 0.55);
+    ctx.stroke();
+    ctx.fillStyle = "#12402f";
+    ctx.beginPath();
+    ctx.moveTo(left + w / 2, top - tile * 0.55);
+    ctx.lineTo(left + w / 2 + tile * 0.45, top - tile * 0.45 + wave);
+    ctx.lineTo(left + w / 2, top - tile * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** An updraft well: a pale column of air with wisps rising through it. */
+  private updraft(ctx: CanvasRenderingContext2D, tx: number, ty: number, tile: number, time: number, calm: boolean) {
+    const x = tx * tile;
+    const y = ty * tile;
+    const g = ctx.createLinearGradient(x, 0, x + tile, 0);
+    g.addColorStop(0, "rgba(255, 255, 255, 0)");
+    g.addColorStop(0.5, "rgba(255, 255, 255, 0.22)");
+    g.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, tile, tile);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+    ctx.lineWidth = Math.max(1, tile * 0.03);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < 2; i++) {
+      const phase = hash(tx * 13 + ty * 7 + i * 3);
+      const k = calm ? phase : (phase + time * 0.9) % 1;
+      const wy = y + tile * (1 - k);
+      const wx = x + tile * (0.25 + 0.5 * hash(tx + i * 5)) + (calm ? 0 : Math.sin(time * 3 + phase * 6) * tile * 0.06);
+      ctx.moveTo(wx, wy + tile * 0.22);
+      ctx.quadraticCurveTo(wx + tile * 0.08, wy + tile * 0.1, wx, wy);
+    }
+    ctx.stroke();
+  }
+
+  /** Bellows: a pleated leather bag with wooden boards and a brass nozzle. Touch it to puff up. */
+  private bellows(ctx: CanvasRenderingContext2D, tx: number, ty: number, tile: number, time: number, calm: boolean) {
+    const breathe = calm ? 0 : Math.sin(time * 3) * 0.06;
+    const cx = (tx + 0.5) * tile;
+    const base = (ty + 1) * tile;
+    const w = tile * 0.62;
+    const hgt = tile * (0.5 + breathe);
+    ctx.save();
+    ctx.translate(cx, base - tile * 0.08);
+    // Leather body.
+    ctx.fillStyle = "#8a5a34";
+    ctx.strokeStyle = "#3d2414";
+    ctx.lineWidth = Math.max(1, tile * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, 0);
+    ctx.lineTo(w / 2, 0);
+    ctx.lineTo(w * 0.32, -hgt);
+    ctx.lineTo(-w * 0.32, -hgt);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Pleats.
+    ctx.strokeStyle = "#5b3a20";
+    ctx.beginPath();
+    for (let i = 1; i <= 2; i++) {
+      const py = (-hgt * i) / 3;
+      const half = w / 2 - ((w / 2 - w * 0.32) * i) / 3;
+      ctx.moveTo(-half, py);
+      ctx.lineTo(half, py);
+    }
+    ctx.stroke();
+    // Boards top and bottom.
+    ctx.fillStyle = "#c79a5b";
+    ctx.fillRect(-w * 0.55, -tile * 0.02, w * 1.1, tile * 0.08);
+    ctx.fillRect(-w * 0.38, -hgt - tile * 0.07, w * 0.76, tile * 0.08);
+    // Brass nozzle pointing up, and a puff of air.
+    ctx.fillStyle = "#e0b43a";
+    ctx.fillRect(-tile * 0.04, -hgt - tile * 0.22, tile * 0.08, tile * 0.16);
+    ctx.restore();
+  }
+
+  /** A pin: a steel needle with a red bead, point up. Roll onto it to let the air out. */
+  private pin(ctx: CanvasRenderingContext2D, tx: number, ty: number, tile: number) {
+    const cx = (tx + 0.5) * tile;
+    const base = (ty + 1) * tile;
+    ctx.save();
+    ctx.fillStyle = "#c79a5b";
+    ctx.fillRect(cx - tile * 0.2, base - tile * 0.1, tile * 0.4, tile * 0.1);
+    ctx.fillStyle = this.steel(ctx, base - tile * 0.75, base);
+    ctx.beginPath();
+    ctx.moveTo(cx - tile * 0.035, base - tile * 0.1);
+    ctx.lineTo(cx, base - tile * 0.78);
+    ctx.lineTo(cx + tile * 0.035, base - tile * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#12402f";
+    ctx.beginPath();
+    ctx.arc(cx, base - tile * 0.28, tile * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   private flier(ctx: CanvasRenderingContext2D, f: Flier, tile: number, time: number, calm: boolean) {
     const x = f.x * tile;
     const y = f.y * tile;

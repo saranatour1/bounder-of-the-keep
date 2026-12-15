@@ -1,5 +1,5 @@
 import { internalMutation, mutation, query } from "./_generated/server";
-import { cleanName, findGuest, nameOf } from "./players";
+import { cleanName, currentPlayer, ensurePlayer, findGuest, nameOf } from "./players";
 import { components } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
@@ -53,5 +53,41 @@ export const renameGuest = mutation({
     if (!guest) return { ok: false as const, error: "Finish a run first." };
     await ctx.db.patch(guest._id, { name: checked.name, named: true });
     return { ok: true as const, name: checked.name };
+  },
+});
+
+const levelBest = v.object({ level: v.number(), score: v.number(), time: v.number() });
+export const LEVEL_COUNT = 5;
+
+/** The player's best result on each level they've cleared. */
+export const levelProgress = query({
+  args: { guestKey: v.optional(v.string()) },
+  returns: v.array(levelBest),
+  handler: async (ctx, { guestKey }) => {
+    const userId = await currentPlayer(ctx, guestKey);
+    if (userId === null) return [];
+    return (await ctx.db.get(userId))?.levels ?? [];
+  },
+});
+
+/** Record a cleared level: keeps the higher score and, separately, the faster time. */
+export const clearLevel = mutation({
+  args: { guestKey: v.optional(v.string()), level: v.number(), score: v.number(), time: v.number() },
+  returns: v.object({ newBest: v.boolean() }),
+  handler: async (ctx, { guestKey, level, score, time }) => {
+    if (!Number.isInteger(level) || level < 0 || level >= LEVEL_COUNT) throw new Error("Unknown level");
+    if (!Number.isInteger(score) || score < 0 || score > 10_000_000) throw new Error("Invalid score");
+    if (!Number.isInteger(time) || time < 1 || time > 86_400) throw new Error("Invalid time");
+    const userId = await ensurePlayer(ctx, guestKey);
+    const user = await ctx.db.get(userId);
+    const list = user?.levels ?? [];
+    // Levels open in order: clearing one needs the one before it.
+    if (level > 0 && !list.some((l) => l.level === level - 1)) throw new Error("Level locked");
+    const prev = list.find((l) => l.level === level);
+    const next = prev
+      ? { level, score: Math.max(prev.score, score), time: Math.min(prev.time, time) }
+      : { level, score, time };
+    await ctx.db.patch(userId, { levels: [...list.filter((l) => l.level !== level), next].sort((a, b) => a.level - b.level) });
+    return { newBest: !prev || score > prev.score || time < prev.time };
   },
 });

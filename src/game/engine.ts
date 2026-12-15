@@ -1,5 +1,6 @@
 import { flightStretch, opening, ROWS, stretch } from "./levels";
 import type { SoundKind } from "./sound";
+import type { Level } from "./campaign";
 
 /** Physics constants, in tiles and seconds. */
 const GRAVITY = 32;
@@ -27,6 +28,8 @@ const FLY_MAX_FALL = 11;
 const UNLOCK: Record<TwistKind, number> = { night: 5, gale: 5, moon: 15, swarm: 20, rush: 25, flight: 30 };
 const FLIGHT_FROM = UNLOCK.flight;
 export const RADIUS = 0.42;
+/** The inflated ball: too big for the low tunnels, light enough to ride an updraft. */
+export const BIG_RADIUS = 0.64;
 /** Half the hoop's height, in tiles: tall enough for the ball to pass through. */
 export const HOOP_HALF = 0.62;
 
@@ -38,7 +41,7 @@ export const STOMP_POINTS = 300;
 export const FLIER_RADIUS = 0.36;
 const LOOKAHEAD = 64;
 
-export type Status = "ready" | "playing" | "gameOver";
+export type Status = "ready" | "playing" | "gameOver" | "cleared";
 export type Input = { left: boolean; right: boolean; jump: boolean; /** Set on each press, so a tap shorter than a frame still counts. */ tapped?: boolean };
 export type Hud = {
   lives: number;
@@ -50,6 +53,8 @@ export type Hud = {
   combo: number;
   twist: TwistKind | null;
   banner: { title: string; sub: string } | null;
+  /** Set when playing a hand-built level. */
+  level: { index: number; name: string; goal: string; time: number; ringsTotal: number } | null;
 };
 export type TwistKind = "night" | "gale" | "moon" | "swarm" | "rush" | "flight";
 /** Twists: two-stretch surprises that change the run, each with a line of story. */
@@ -81,6 +86,10 @@ export class Game {
   angle = 0;
   squash = 0;
   squashV = 0;
+  /** The ball's radius: RADIUS, or BIG_RADIUS once a bellows has blown it up. */
+  r = RADIUS;
+  /** Seconds of grace after a flier knocks the air out of a big ball. */
+  shield = 0;
   /** Where the ball was one step ago; the renderer blends toward the current position. */
   prevX = 0;
   prevY = 0;
@@ -117,6 +126,12 @@ export class Game {
   banner: { title: string; sub: string; t: number } | null = null;
   private lastTwist: TwistKind | null = null;
   private flown = false;
+  /** The hand-built level being played, or null for the endless run. */
+  level: Level | null = null;
+  levelIndex = -1;
+  ringsTotal = 0;
+  /** Seconds spent rolling in this run, not counting the ready sheet. */
+  runTime = 0;
   /** Preview a twist from the start of the run (the page's ?twist= parameter). */
   previewTwist: TwistKind | null = null;
   /** Set by the view to hear game events. */
@@ -153,6 +168,9 @@ export class Game {
       combo: this.comboTimer > 0 ? this.combo : 0,
       twist: this.twist,
       banner: this.banner ? { title: this.banner.title, sub: this.banner.sub } : null,
+      level: this.level
+        ? { index: this.levelIndex, name: this.level.name, goal: this.level.goal, time: Math.floor(this.runTime), ringsTotal: this.ringsTotal }
+        : null,
     };
   }
 
@@ -171,6 +189,7 @@ export class Game {
   }
 
   private ensureAhead() {
+    if (this.level) return;
     while (this.w < this.x + LOOKAHEAD) {
       const i = this.stretches;
       const previewFlight = this.previewTwist === "flight" && i === 1;
@@ -237,7 +256,12 @@ export class Game {
     this.freeze = 0;
     this.lastTwist = null;
     this.flown = false;
-    this.append(opening());
+    if (this.level) {
+      this.append(this.level.columns.map((c) => [...c]));
+      this.zones = this.level.zones.map((z) => ({ ...z }));
+      this.ringsTotal = this.grid.reduce((n, row) => n + row.filter((c) => c === "o").length, 0);
+    } else this.append(opening());
+    this.runTime = 0;
     this.spawnX = 2.5;
     this.spawnY = ROWS - 1 - RADIUS;
     this.spawnStart = this.spawnX;
@@ -249,8 +273,17 @@ export class Game {
     this.bursts = [];
     this.tilesVersion++;
     this.respawn();
-    if (this.previewTwist && this.previewTwist !== "flight") this.zones.push({ kind: this.previewTwist, x0: 0, x1: this.w + 40 });
+    if (!this.level && this.previewTwist && this.previewTwist !== "flight") this.zones.push({ kind: this.previewTwist, x0: 0, x1: this.w + 40 });
     this.ensureAhead();
+  }
+
+  /** Play a hand-built level, or the endless run with null. */
+  loadLevel(level: Level | null, index = -1) {
+    this.level = level;
+    this.levelIndex = index;
+    this.reset();
+    this.status = "ready";
+    this.onChange();
   }
 
   start() {
@@ -272,6 +305,8 @@ export class Game {
     this.dying = 0;
     this.squash = 0;
     this.squashV = 0;
+    this.r = RADIUS;
+    this.shield = 0;
     this.coyote = 0;
     this.buffer = 0;
     this.snap();
@@ -293,6 +328,7 @@ export class Game {
   step(h: number) {
     this.time += h;
     this.flapT += h;
+    this.shield = Math.max(0, this.shield - h);
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
@@ -339,6 +375,7 @@ export class Game {
       }
       this.onChange();
     }
+    this.runTime += h;
     if (this.dying > 0) {
       this.dying -= h;
       if (this.dying <= 0) this.respawn();
@@ -368,8 +405,8 @@ export class Game {
     this.coyote = this.grounded ? COYOTE : Math.max(0, this.coyote - h);
     this.buffer = pressed ? JUMP_BUFFER : Math.max(0, this.buffer - h);
     if ((this.buffer > 0 || this.input.jump) && this.coyote > 0) {
-      this.vy = moon ? -JUMP * 0.78 : -JUMP;
-      this.emit(this.x, this.y + RADIUS, 4, "#fff6e8", 2, 6, 0.35, 0.07);
+      this.vy = (moon ? -JUMP * 0.78 : -JUMP) * (this.big ? 0.9 : 1);
+      this.emit(this.x, this.y + this.r, 4, "#fff6e8", 2, 6, 0.35, 0.07);
       this.grounded = false;
       this.coyote = 0;
       this.buffer = 0;
@@ -377,8 +414,37 @@ export class Game {
       this.squashV -= 9;
       this.onSound("jump");
     }
-    this.vy = Math.min(this.vy + gravity * h, 22);
+    // Updraft wells: a big ball is light enough to be carried up; a small one only slows.
+    const lift = this.inUpdraft() ? (this.big ? -GRAVITY * 2.3 : -GRAVITY * 0.35) : 0;
+    this.vy = Math.min(this.vy + (gravity + lift) * h, 22);
+    if (lift && this.big) {
+      // Air drag in the well, so a falling ball is caught softly and rises at an easy pace.
+      this.vy *= 1 - Math.min(1, h * 3);
+      this.vy = Math.max(this.vy, -6);
+    }
     this.advance(h);
+  }
+
+  get big() {
+    return this.r > RADIUS;
+  }
+
+  private inUpdraft() {
+    const tx = Math.floor(this.x);
+    const ty = Math.floor(this.y);
+    return ty >= 0 && ty < this.h && tx >= 0 && tx < this.w && this.grid[ty][tx] === "u";
+  }
+
+  /** Blow the ball up, or let the air out. */
+  private setBig(big: boolean) {
+    if (big === this.big) return;
+    this.r = big ? BIG_RADIUS : RADIUS;
+    this.squashV += big ? -14 : 14;
+    this.popup(this.x, this.y - 1, big ? "Puffed up" : "Shrunk");
+    this.emit(this.x, this.y, 12, big ? "#fff6e8" : "#ffd84a", 4, 2, 0.5, 0.08);
+    this.bursts.push({ x: this.x, y: this.y, t: 0, color: big ? "#ffffff" : "#ffcc12" });
+    this.onSound(big ? "life" : "stomp");
+    this.onChange();
   }
 
   /**
@@ -392,7 +458,7 @@ export class Game {
       this.vy = -FLAP;
       this.flapT = 0;
       this.squashV -= 7;
-      this.emit(this.x - RADIUS * 0.6, this.y + RADIUS * 0.3, 5, "#fff6e8", 2.2, 3, 0.4, 0.07);
+      this.emit(this.x - this.r * 0.6, this.y + this.r * 0.3, 5, "#fff6e8", 2.2, 3, 0.4, 0.07);
       this.onSound("jump", 0.6);
     }
     this.vy = Math.min(this.vy + FLY_GRAVITY * h, FLY_MAX_FALL);
@@ -403,7 +469,7 @@ export class Game {
   private advance(h: number) {
     this.x += this.vx * h;
     this.y += this.vy * h;
-    this.angle += (this.vx * h) / RADIUS;
+    this.angle += (this.vx * h) / this.r;
     this.collide();
     this.pickups();
     if (this.status === "playing" && this.dying <= 0) this.updateFliers();
@@ -440,7 +506,7 @@ export class Game {
         this.squashV += Math.min(1, -vn / 14) * 32;
         this.shake = Math.max(this.shake, Math.min(0.25, -vn / 60));
         this.onSound("bounce", Math.min(1, -vn / 16));
-        if (ny < -0.6) this.emit(this.x, this.y + RADIUS * 0.9, Math.min(10, Math.round(-vn / 2)), "#fff6e8", 2.5, 7, 0.45, 0.08);
+        if (ny < -0.6) this.emit(this.x, this.y + this.r * 0.9, Math.min(10, Math.round(-vn / 2)), "#fff6e8", 2.5, 7, 0.45, 0.08);
       }
     }
     if (ny < -0.6) this.grounded = true;
@@ -471,7 +537,7 @@ export class Game {
       }
     }
     const d = Math.sqrt(best);
-    if (!inside && d >= RADIUS) return;
+    if (!inside && d >= this.r) return;
     let nx = this.x - bx;
     let ny = this.y - by;
     if (d < 1e-6) {
@@ -481,15 +547,15 @@ export class Game {
       nx /= d;
       ny /= d;
     }
-    if (inside) this.resolve(-nx, -ny, RADIUS + d);
-    else this.resolve(nx, ny, RADIUS - d);
+    if (inside) this.resolve(-nx, -ny, this.r + d);
+    else this.resolve(nx, ny, this.r - d);
   }
 
   private collide() {
     this.grounded = false;
     for (let pass = 0; pass < 2; pass++)
-      for (let ty = Math.floor(this.y - RADIUS); ty <= Math.floor(this.y + RADIUS); ty++)
-        for (let tx = Math.floor(this.x - RADIUS); tx <= Math.floor(this.x + RADIUS); tx++) {
+      for (let ty = Math.floor(this.y - this.r); ty <= Math.floor(this.y + this.r); ty++)
+        for (let tx = Math.floor(this.x - this.r); tx <= Math.floor(this.x + this.r); tx++) {
           const c = ty >= 0 && ty < this.h && tx >= 0 && tx < this.w ? this.grid[ty][tx] : "#";
           // Ramps: "/" rises to the right, "\\" falls. Points go clockwise on screen.
           if (c === "/") {
@@ -506,7 +572,7 @@ export class Game {
           let dx = this.x - px;
           let dy = this.y - py;
           const d2 = dx * dx + dy * dy;
-          if (d2 >= RADIUS * RADIUS) continue;
+          if (d2 >= this.r * this.r) continue;
           let d = Math.sqrt(d2);
           if (d < 1e-6) {
             dx = 0;
@@ -516,7 +582,7 @@ export class Game {
             dx /= d;
             dy /= d;
           }
-          this.resolve(dx, dy, RADIUS - d);
+          this.resolve(dx, dy, this.r - d);
         }
   }
 
@@ -531,7 +597,7 @@ export class Game {
       }
       const dx = this.x - f.x;
       const dy = this.y - f.y;
-      if (Math.hypot(dx, dy) >= RADIUS + FLIER_RADIUS) continue;
+      if (Math.hypot(dx, dy) >= this.r + FLIER_RADIUS) continue;
       if (this.vy > 0 && dy < -0.25) {
         // Landed on it from above.
         f.alive = false;
@@ -544,6 +610,15 @@ export class Game {
         this.bursts.push({ x: f.x, y: f.y, t: 0, color: "#2a1838" });
         this.onSound("stomp");
         this.onChange();
+      } else if (this.shield > 0) {
+        continue;
+      } else if (this.big) {
+        // A big ball only loses its air; a small one pops.
+        this.setBig(false);
+        this.shield = 1.2;
+        this.vx = Math.sign(dx || 1) * 4;
+        this.vy = -6;
+        this.shake = Math.max(this.shake, 0.2);
       } else return this.die();
     }
     if (this.fliers.length > 40) this.fliers = this.fliers.filter((f) => f.alive && f.x0 > this.x - 40);
@@ -584,10 +659,23 @@ export class Game {
           this.onSound("checkpoint");
           this.bursts.push({ x: cx, y: cy, t: 0, color: "#12402f" });
           this.onChange();
+        } else if (c === "G" && dist < 0.5 + this.r) {
+          this.status = "cleared";
+          this.score += this.lives * LIFE_POINTS;
+          this.popup(cx, cy - 1, "Through the gate");
+          this.emit(cx, cy, 24, "#ffd84a", 6, 4, 0.8, 0.09);
+          this.bursts.push({ x: cx, y: cy, t: 0, color: "#12402f" });
+          this.onSound("checkpoint");
+          this.onChange();
+          return;
+        } else if (c === "B" && dist < 0.5 + this.r) {
+          this.setBig(true);
+        } else if (c === "p" && dist < 0.35 + this.r) {
+          this.setBig(false);
         } else if (c === "^") {
           const nx = Math.max(tx + 0.12, Math.min(this.x, tx + 0.88));
           const ny = Math.max(ty + 0.45, Math.min(this.y, ty + 1));
-          if (Math.hypot(this.x - nx, this.y - ny) < RADIUS * 0.9) return this.die();
+          if (Math.hypot(this.x - nx, this.y - ny) < this.r * 0.9) return this.die();
         }
       }
   }
