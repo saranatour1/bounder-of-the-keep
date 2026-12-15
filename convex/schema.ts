@@ -23,5 +23,7 @@ export default defineSchema({
     userId: v.id("users"),
     score: v.number(),
     distance: v.number(),
+    // How many runs this player has finished, so "My rank" needn't count their runs.
+    runs: v.optional(v.number()),
   }).index("by_user", ["userId"]),
 });

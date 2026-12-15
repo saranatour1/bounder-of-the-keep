@@ -3,11 +3,14 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { currentPlayer, ensurePlayer, findGuest, nameOf } from "./players";
 
 const MAX_SCORE = 10_000_000;
 const MAX_DISTANCE = 1_000_000;
+/** Rows touched per mutation when moving or removing a player's runs; the rest is scheduled. */
+const BATCH = 200;
 
 /** Every run, sorted by score: total runs and the average score. */
 const runs = new TableAggregate<{
@@ -33,8 +36,14 @@ async function playerRank(ctx: QueryCtx, score: number) {
   return (await players.count(ctx, { bounds: { lower: { key: score, inclusive: false } } })) + 1;
 }
 
-/** Insert or raise a player's best, keeping the playerRanks aggregate in step. */
-async function recordBest(ctx: MutationCtx, run: { userId: Id<"users">; score: number; distance: number }) {
+/**
+ * Insert or raise a player's best, keeping the playerRanks aggregate in step, and add
+ * `runs` to the player's run count. Returns whether the best went up.
+ */
+async function recordBest(
+  ctx: MutationCtx,
+  run: { userId: Id<"users">; score: number; distance: number; runs: number },
+) {
   const current = await ctx.db
     .query("bests")
     .withIndex("by_user", (q) => q.eq("userId", run.userId))
@@ -44,8 +53,13 @@ async function recordBest(ctx: MutationCtx, run: { userId: Id<"users">; score: n
     await players.insert(ctx, (await ctx.db.get(id))!);
     return true;
   }
-  if (run.score <= current.score) return false;
-  await ctx.db.patch(current._id, { score: run.score, distance: run.distance });
+  const runCount = (current.runs ?? 0) + run.runs;
+  if (run.score <= current.score) {
+    // The ranking key (score) is unchanged, so the aggregate needs no update.
+    await ctx.db.patch(current._id, { runs: runCount });
+    return false;
+  }
+  await ctx.db.patch(current._id, { score: run.score, distance: run.distance, runs: runCount });
   await players.replace(ctx, current, (await ctx.db.get(current._id))!);
   return true;
 }
@@ -60,7 +74,7 @@ export const submitRun = mutation({
     const userId = await ensurePlayer(ctx, guestKey);
     const id = await ctx.db.insert("scores", { userId, ...args });
     await runs.insert(ctx, (await ctx.db.get(id))!);
-    const best = await recordBest(ctx, { userId, ...args });
+    const best = await recordBest(ctx, { userId, ...args, runs: 1 });
     const mine = await ctx.db
       .query("bests")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -69,16 +83,25 @@ export const submitRun = mutation({
   },
 });
 
-/** One-off: build player bests from runs saved before the public ranking existed. */
-export const backfillBests = internalMutation({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    let n = 0;
-    for await (const run of ctx.db.query("scores")) {
-      if (await recordBest(ctx, { userId: run.userId, score: run.score, distance: run.distance })) n++;
+/**
+ * One-off: fill in the run count on bests saved before it was stored there. Goes through
+ * the table a page at a time and schedules itself for the next page.
+ */
+export const backfillRunCounts = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("bests").paginate({ numItems: 20, cursor: cursor ?? null });
+    for (const best of page.page) {
+      if (best.runs !== undefined) continue;
+      let n = 0;
+      for await (const _ of ctx.db
+        .query("scores")
+        .withIndex("by_user_score", (q) => q.eq("userId", best.userId))) n++;
+      await ctx.db.patch(best._id, { runs: n });
     }
-    return n;
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.scores.backfillRunCounts, { cursor: page.continueCursor });
+    return null;
   },
 });
 
@@ -157,12 +180,6 @@ export const stats = query({
       const doc = (await ctx.db.get(above.page[0].id)) as Doc<"bests"> | null;
       if (doc) next = { username: await nameOf(ctx, doc.userId), score: doc.score, gap: doc.score - best.score + 1 };
     }
-    const myRuns = (
-      await ctx.db
-        .query("scores")
-        .withIndex("by_user_score", (q) => q.eq("userId", userId))
-        .take(1000)
-    ).length;
     return {
       ...base,
       mine: {
@@ -171,7 +188,7 @@ export const stats = query({
         best: best.score,
         distance: best.distance,
         rank,
-        runs: myRuns,
+        runs: best.runs ?? 0,
         topPercent: Math.max(1, Math.ceil((rank / Math.max(1, totalPlayers)) * 100)),
         next,
       },
@@ -191,16 +208,9 @@ export const claimGuest = mutation({
     if (userId === null) throw new Error("Sign in first.");
     const guest = await findGuest(ctx, guestKey);
     if (!guest || guest._id === userId) return 0;
-    let moved = 0;
-    const guestRuns = await ctx.db
-      .query("scores")
-      .withIndex("by_user_score", (q) => q.eq("userId", guest._id))
-      .collect();
-    for (const run of guestRuns) {
-      await ctx.db.patch(run._id, { userId });
-      await runs.replace(ctx, run, (await ctx.db.get(run._id))!);
-      moved++;
-    }
+    // Runs move in batches; a long history finishes in scheduled follow-ups.
+    const moved = await moveRunBatch(ctx, guest._id, userId);
+    if (moved === BATCH) await ctx.scheduler.runAfter(0, internal.scores.moveRuns, { from: guest._id, to: userId });
     const best = await ctx.db
       .query("bests")
       .withIndex("by_user", (q) => q.eq("userId", guest._id))
@@ -208,7 +218,7 @@ export const claimGuest = mutation({
     if (best) {
       await players.delete(ctx, best);
       await ctx.db.delete(best._id);
-      await recordBest(ctx, { userId, score: best.score, distance: best.distance });
+      await recordBest(ctx, { userId, score: best.score, distance: best.distance, runs: best.runs ?? 0 });
     }
     // Keep the better of each level result.
     if (guest.levels?.length) {
@@ -225,18 +235,48 @@ export const claimGuest = mutation({
   },
 });
 
+/** Move up to BATCH runs from one player to another, keeping the runs aggregate in step. */
+async function moveRunBatch(ctx: MutationCtx, from: Id<"users">, to: Id<"users">) {
+  const batch = await ctx.db
+    .query("scores")
+    .withIndex("by_user_score", (q) => q.eq("userId", from))
+    .take(BATCH);
+  for (const run of batch) {
+    await ctx.db.patch(run._id, { userId: to });
+    await runs.replace(ctx, run, (await ctx.db.get(run._id))!);
+  }
+  return batch.length;
+}
+
+/** Follow-up for claimGuest: keeps moving runs until none are left. */
+export const moveRuns = internalMutation({
+  args: { from: v.id("users"), to: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { from, to }) => {
+    if ((await moveRunBatch(ctx, from, to)) === BATCH) {
+      await ctx.scheduler.runAfter(0, internal.scores.moveRuns, { from, to });
+    }
+    return null;
+  },
+});
+
 /** Moderation: take a player and all their runs off the board (run from the dashboard or CLI). */
 export const removePlayer = internalMutation({
   args: { userId: v.id("users") },
   returns: v.number(),
   handler: async (ctx, { userId }) => {
-    const all = await ctx.db
+    const batch = await ctx.db
       .query("scores")
       .withIndex("by_user_score", (q) => q.eq("userId", userId))
-      .collect();
-    for (const run of all) {
+      .take(BATCH);
+    for (const run of batch) {
       await runs.delete(ctx, run);
       await ctx.db.delete(run._id);
+    }
+    // A long history is removed in batches: this call schedules itself for the rest.
+    if (batch.length === BATCH) {
+      await ctx.scheduler.runAfter(0, internal.scores.removePlayer, { userId });
+      return batch.length;
     }
     const best = await ctx.db
       .query("bests")
@@ -248,6 +288,6 @@ export const removePlayer = internalMutation({
     }
     const user = await ctx.db.get(userId);
     if (user?.guestHash) await ctx.db.delete(userId);
-    return all.length;
+    return batch.length;
   },
 });
