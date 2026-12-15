@@ -1,4 +1,4 @@
-import { HOOP_HALF, RADIUS, type Game } from "./engine";
+import { FLIER_RADIUS, HOOP_HALF, RADIUS, type Flier, type Game } from "./engine";
 
 /** Red brick, blue sky, yellow hoops; steel and deep green from the design brief. */
 export const C = {
@@ -93,6 +93,43 @@ export class Renderer {
           ctx.moveTo(x + inset + r, y + inset + 1);
           ctx.lineTo(x + tile - inset - r, y + inset + 1);
           ctx.stroke();
+        } else if (c === "/" || c === "\\") {
+          // A ramp: brick below the diagonal, with a light edge along the slope.
+          const up = c === "/";
+          const tri = (k: number) => {
+            ctx.beginPath();
+            if (up) {
+              ctx.moveTo(x + k * 0.4, y + tile - k * 0.2);
+              ctx.lineTo(x + tile - k * 0.2, y + k * 0.4 + k * 0.6);
+              ctx.lineTo(x + tile - k * 0.2, y + tile - k * 0.2);
+            } else {
+              ctx.moveTo(x + k * 0.2, y + k);
+              ctx.lineTo(x + tile - k * 0.4, y + tile - k * 0.2);
+              ctx.lineTo(x + k * 0.2, y + tile - k * 0.2);
+            }
+            ctx.closePath();
+          };
+          ctx.fillStyle = C.mortar;
+          tri(0);
+          ctx.fill();
+          const g = ctx.createLinearGradient(x, y, x + tile * 0.6, y + tile);
+          g.addColorStop(0, "#ff5a2a");
+          g.addColorStop(0.55, C.brick);
+          g.addColorStop(1, C.brickLo);
+          ctx.fillStyle = g;
+          tri(inset * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ff9a6e";
+          ctx.lineWidth = Math.max(1, tile * 0.03);
+          ctx.beginPath();
+          if (up) {
+            ctx.moveTo(x + inset * 3, y + tile - inset * 2);
+            ctx.lineTo(x + tile - inset * 2, y + inset * 3);
+          } else {
+            ctx.moveTo(x + inset * 2, y + inset * 3);
+            ctx.lineTo(x + tile - inset * 3, y + tile - inset * 2);
+          }
+          ctx.stroke();
         } else if (c === "^") {
           ctx.fillStyle = this.steel(ctx, y + tile * 0.35, y + tile);
           ctx.beginPath();
@@ -118,7 +155,8 @@ export class Renderer {
 
     // Camera leads the ball a little and stays inside the course.
     const tx = Math.max(0, game.x - viewW * 0.4);
-    const ty = Math.max(0, Math.min(game.h - viewH, game.y - viewH * 0.55));
+    // Keep the floor at the bottom edge; only the ceiling row may be cropped.
+    const ty = Math.max(0, game.h - viewH);
     const ease = calm ? 1 : 0.12;
     this.camX += (tx - this.camX) * ease;
     this.camY += (ty - this.camY) * ease;
@@ -162,6 +200,8 @@ export class Renderer {
 
     // Hoops are drawn in two halves around the ball, so it rolls through them.
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "back");
+    for (const f of game.fliers)
+      if (f.alive && f.x > this.camX - 2 && f.x < this.camX + viewW + 2) this.flier(ctx, f, tile, game.time, calm);
 
     for (const b of game.bursts) {
       const k = b.t / 0.8;
@@ -177,6 +217,57 @@ export class Renderer {
     if (game.dying <= 0)
       this.ball(ctx, game.x * tile, game.y * tile, RADIUS * tile, game.angle, calm ? 0 : game.squash);
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "front");
+    ctx.restore();
+  }
+
+  /** A plum thistle-bug: spiky round body, one eye, flapping wings. */
+  private flier(ctx: CanvasRenderingContext2D, f: Flier, tile: number, time: number, calm: boolean) {
+    const x = f.x * tile;
+    const y = f.y * tile;
+    const r = FLIER_RADIUS * tile;
+    const flap = calm ? 0.5 : (Math.sin(time * 18 + f.phase) + 1) / 2;
+    ctx.save();
+    ctx.fillStyle = "#e9e4f2";
+    ctx.strokeStyle = "#2a1838";
+    ctx.lineWidth = Math.max(1, tile * 0.03);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + side * r * 0.4, y - r * 0.2);
+      ctx.quadraticCurveTo(x + side * r * 1.9, y - r * (0.6 + flap * 1.2), x + side * r * 1.6, y + r * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.shadowColor = `${C.shadow}55`;
+    ctx.shadowBlur = tile * 0.12;
+    ctx.shadowOffsetX = tile * 0.06;
+    ctx.shadowOffsetY = tile * 0.1;
+    ctx.fillStyle = "#2a1838";
+    ctx.beginPath();
+    const spikes = 10;
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2 + (calm ? 0 : time * 1.5);
+      const rr = i % 2 === 0 ? r * 1.12 : r * 0.82;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 0, x, y, r * 0.8);
+    g.addColorStop(0, "#7a4f9a");
+    g.addColorStop(1, "#3b2152");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(x + r * 0.15, y - r * 0.1, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#111";
+    ctx.beginPath();
+    ctx.arc(x + r * 0.22, y - r * 0.08, r * 0.14, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 

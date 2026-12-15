@@ -6,11 +6,25 @@
  *
  * Tiles: . air  # stone  o hoop (a little taller than the ball)
  *        ^ spikes  C checkpoint  + extra ball
+ *        / \ ramps (brick below the diagonal)
+ *        v hovering flier  w patrolling flier (turned into enemies on load)
  */
 export const ROWS = 10;
 const FLOOR = ROWS - 1;
 
-type Col = { h?: number; spike?: boolean; ring?: number; ceil?: number; plat?: boolean; life?: boolean; flag?: boolean };
+type Col = {
+  h?: number;
+  spike?: boolean;
+  ring?: number;
+  ceil?: number;
+  plat?: boolean;
+  life?: boolean;
+  flag?: boolean;
+  /** A ramp tile sitting on top of the stack. */
+  ramp?: "/" | "\\";
+  /** A flier's starting row and kind. */
+  flier?: { row: number; kind: "v" | "w" };
+};
 
 /** One column of tiles, top to bottom. `ring` is the hoop's row. */
 function column(c: Col): string[] {
@@ -25,6 +39,8 @@ function column(c: Col): string[] {
   if (c.ring !== undefined) out[c.ring] = "o";
   if (c.life) out[FLOOR - 2] = "+";
   if (c.flag) out[top] = "C";
+  if (c.ramp) out[top] = c.ramp;
+  if (c.flier) out[c.flier.row] = c.flier.kind;
   return out;
 }
 
@@ -72,6 +88,53 @@ const pieces: { min: number; make: (d: number) => string[][] }[] = [
       cols.push(column({ spike: true }), column({ h: 1 }));
       return cols;
     },
+  },
+  // A ramp up to a plateau with a hoop, and a ramp back down.
+  {
+    min: 0,
+    make: () => [
+      column({ ramp: "/" }),
+      column({ h: 1, ramp: "/" }),
+      column({ h: 2 }),
+      column({ h: 2, ring: FLOOR - 3 }),
+      column({ h: 2 }),
+      column({ h: 1, ramp: "\\" }),
+      column({ ramp: "\\" }),
+    ],
+  },
+  // A launch ramp over a spike pit.
+  {
+    min: 2,
+    make: (d) => {
+      const n = Math.min(4, 2 + Math.floor(d / 3));
+      return [
+        column({ ramp: "/" }),
+        column({ h: 1, ramp: "/" }),
+        ...Array.from({ length: n }, (_, i) => column({ spike: true, ring: i === Math.floor(n / 2) ? FLOOR - 4 : undefined })),
+        column({}),
+      ];
+    },
+  },
+  // Fliers bobbing over open ground: time it, or land on them.
+  {
+    min: 2,
+    make: (d) => {
+      const n = d >= 6 ? 2 : 1;
+      const cols = flat(3);
+      for (let i = 0; i < n; i++) cols.push(column({ flier: { row: FLOOR - 2, kind: "v" } }), ...flat(3));
+      return cols;
+    },
+  },
+  // A flier patrolling above a row of spikes.
+  {
+    min: 4,
+    make: () => [
+      column({}),
+      column({ spike: true }),
+      column({ spike: true, flier: { row: FLOOR - 4, kind: "w" } }),
+      column({ spike: true }),
+      column({}),
+    ],
   },
   // A tall wall to bounce over.
   { min: 4, make: () => [column({ h: 1 }), column({ h: 2 }), column({ h: 2 }), column({ spike: true }), column({})] },

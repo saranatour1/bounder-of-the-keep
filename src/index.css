@@ -160,6 +160,7 @@ input {
 
 /* Switch, after the design's track and thumb */
 .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.switches { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; }
 .field { display: inline-flex; align-items: center; gap: 0.9rem; font-size: 1.35rem; cursor: pointer; }
 .field-state { font-style: italic; min-width: 2.2em; }
 .switch {
@@ -186,7 +187,8 @@ input {
 }
 .switch[data-on] .switch-thumb { transform: translateX(32px); }
 
-.touch { display: none; gap: 0.6rem; }
+.touch { display: none; gap: 0.75rem; align-items: center; justify-content: space-between; }
+.touch-dir { display: flex; gap: 0.75rem; }
 .pad {
   font: inherit; font-size: 1.2rem; min-width: 64px; height: 56px; padding: 0 1rem;
   border: 0; border-radius: 28px; color: var(--ink); background: var(--slot);
@@ -195,7 +197,41 @@ input {
 }
 .pad:active { background: #bdb6a8; }
 .pad-jump { color: #f3f0ea; background: var(--on); box-shadow: inset 0 2px 5px #00000080, 0 1px 0 #ffffffb3; }
-@media (pointer: coarse) { .touch { display: flex; } }
+@media (pointer: coarse), (max-width: 760px) { .touch { display: flex; } }
+
+/* Phones: everything stacks, the stage gets taller, the controls get thumb-sized. */
+@media (max-width: 760px) {
+  :root { font-size: 16px; }
+  .shell { padding: 0.75rem 0.75rem 2rem; }
+  .topbar { border-radius: 22px; padding: 0.75rem 0.9rem; margin-bottom: 0.9rem; gap: 0.6rem; }
+  .brand h1 { font-size: 1.7rem; }
+  .brand-ball { width: 1.2rem; height: 1.2rem; }
+  .account, .signin, .signed-in { width: 100%; }
+  .signin input { flex: 1; width: auto; min-width: 0; }
+  .signin .btn { font-size: 1rem; padding: 0.5rem 1rem; }
+  .signed-in { justify-content: space-between; }
+  .main { gap: 1.25rem; }
+  .stage { aspect-ratio: 4 / 3; border-radius: 16px; }
+  .hud { padding: 10px 14px; }
+  .hud-row { gap: 0.9rem; font-size: 1.15rem; }
+  .hud-level { font-size: 0.7em; }
+  .sheet { width: 92%; padding: 1.1rem 1.2rem 1.3rem; gap: 0.6rem; border-radius: 14px; }
+  .sheet h2 { font-size: 1.6rem; }
+  .sheet p { font-size: 0.85rem; line-height: 1.35; }
+  .sheet .btn { padding: 0.45rem 1.1rem; font-size: 1rem; }
+  .sheet-score { font-size: 1.8rem; }
+  .controls { flex-direction: column-reverse; align-items: stretch; }
+  .touch { width: 100%; }
+  .pad { height: 64px; min-width: 76px; font-size: 1.5rem; }
+  .pad-jump { flex: 1; max-width: 50%; font-size: 1.2rem; }
+  .switches { justify-content: space-between; }
+  .field { font-size: 1.1rem; gap: 0.6rem; }
+  .hall-head h2 { font-size: 1.5rem; }
+  .tiles { gap: 0.5rem; }
+  .tile { padding: 0.7rem 0.8rem; }
+  .tile-value { font-size: 1.5rem; }
+  .board td, .board th { padding-left: 0.7rem; padding-right: 0.7rem; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }

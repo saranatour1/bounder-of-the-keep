@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Game, type Hud, type Input } from "./engine";
 import { createLoop } from "./loop";
 import { Renderer } from "./render";
+import { Sound } from "./sound";
 import { Switch } from "./Switch";
 
 /**
@@ -11,7 +12,7 @@ import { Switch } from "./Switch";
  * an overlay.
  */
 type ElementCanvasContext = CanvasRenderingContext2D & {
-  drawElementImage?: (el: Element, x: number, y: number) => DOMMatrix | undefined;
+  drawElementImage?: (el: Element, x: number, y: number, w: number, h: number) => DOMMatrix | undefined;
 };
 type PaintCanvas = HTMLCanvasElement & { requestPaint?: () => void; onpaint?: (() => void) | null };
 
@@ -61,6 +62,10 @@ export function GameView({
   const [calm, setCalm] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const calmRef = useRef(calm);
   calmRef.current = calm;
+  const soundRef = useRef<Sound>(null as unknown as Sound);
+  if (!soundRef.current) soundRef.current = new Sound();
+  const [soundOn, setSoundOn] = useState(true);
+  soundRef.current.enabled = soundOn;
   const gameRef = useRef<Game | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
   const reported = useRef(false);
@@ -78,6 +83,7 @@ export function GameView({
       if (next.status === "playing") reported.current = false;
     });
     gameRef.current = game;
+    game.onSound = (kind, strength) => soundRef.current.play(kind, strength);
     setHud(game.hud());
 
     const canvas = canvasRef.current!;
@@ -103,10 +109,12 @@ export function GameView({
       if (width === 0) return;
       renderer.draw(ctx, game, width, height, dpr);
       if (inCanvas && hudRef.current && ctx.drawElementImage) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Draw in device pixels at an explicit size, so the HUD scales the same on every screen.
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         try {
-          const m = ctx.drawElementImage(hudRef.current, 0, 0);
-          if (m) hudRef.current.style.transform = m.toString();
+          const el = hudRef.current;
+          const m = ctx.drawElementImage(el, 0, 0, el.offsetWidth * dpr, el.offsetHeight * dpr);
+          if (m) el.style.transform = m.toString();
         } catch {
           // An older shape of the API: fall back to the HUD overlay.
           setInCanvas(false);
@@ -136,6 +144,7 @@ export function GameView({
       if (typing(e)) return;
       const k = keys[e.code];
       if (!k) return;
+      soundRef.current.unlock();
       if (game.status === "ready") game.start();
       if (game.status !== "playing") return;
       e.preventDefault();
@@ -162,6 +171,7 @@ export function GameView({
   const hold = (k: keyof Input) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
+      soundRef.current.unlock();
       if (gameRef.current?.status === "ready") gameRef.current.start();
       inputRef.current[k] = true;
     },
@@ -203,10 +213,14 @@ export function GameView({
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
             <h2 id="sheet-title">Rampart Rebound</h2>
             <p>
-              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd>. Roll through golden hoops, dodge the
-              spikes, and see how far the wall goes. It never ends, and it gets meaner.
+              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd> (or the buttons below on a phone).
+              Roll through golden hoops, ride the ramps, dodge spikes, and land on fliers to pop them. It never ends,
+              and it gets meaner.
             </p>
-            <button className="btn" autoFocus onClick={() => game?.start()}>
+            <button className="btn" autoFocus onClick={() => {
+                soundRef.current.unlock();
+                game?.start();
+              }}>
               Start rolling
             </button>
           </div>
@@ -221,7 +235,10 @@ export function GameView({
               {hud.distance} m, {hud.rings} {hud.rings === 1 ? "hoop" : "hoops"}, stage {hud.stage}
             </p>
             {saveNote && <p className="muted">{saveNote}</p>}
-            <button className="btn" autoFocus onClick={() => game?.restart()}>
+            <button className="btn" autoFocus onClick={() => {
+                soundRef.current.unlock();
+                game?.restart();
+              }}>
               Roll again
             </button>
           </div>
@@ -229,14 +246,26 @@ export function GameView({
       </div>
 
       <div className="controls">
-        <Switch label="Calm motion" checked={calm} onChange={setCalm} />
+        <div className="switches">
+          <Switch
+            label="Sound"
+            checked={soundOn}
+            onChange={(next) => {
+              if (next) soundRef.current.unlock();
+              setSoundOn(next);
+            }}
+          />
+          <Switch label="Calm motion" checked={calm} onChange={setCalm} />
+        </div>
         <div className="touch" aria-hidden="true">
-          <button className="pad" tabIndex={-1} {...hold("left")}>
-            ←
-          </button>
-          <button className="pad" tabIndex={-1} {...hold("right")}>
-            →
-          </button>
+          <div className="touch-dir">
+            <button className="pad" tabIndex={-1} {...hold("left")}>
+              ←
+            </button>
+            <button className="pad" tabIndex={-1} {...hold("right")}>
+              →
+            </button>
+          </div>
           <button className="pad pad-jump" tabIndex={-1} {...hold("jump")}>
             Bounce
           </button>
