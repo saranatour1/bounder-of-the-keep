@@ -2,6 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { components } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { rateLimiter } from "./limits";
 
 /**
  * Players are either signed in with a passkey, or guests. A guest's browser keeps a random
@@ -65,6 +66,7 @@ export async function ensurePlayer(ctx: MutationCtx, guestKey: string | undefine
   if (!validKey(guestKey)) throw new Error("Missing player key");
   const existing = await findGuest(ctx, guestKey);
   if (existing) return existing._id;
+  await rateLimiter.limit(ctx, "newGuest", { throws: true });
   return await ctx.db.insert("users", { name: randomName(), named: false, guestHash: await hashKey(guestKey) });
 }
 

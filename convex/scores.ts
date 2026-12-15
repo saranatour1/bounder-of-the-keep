@@ -5,6 +5,7 @@ import { components } from "./_generated/api";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { rateLimiter } from "./limits";
 import { currentPlayer, ensurePlayer, findGuest, nameOf } from "./players";
 
 const MAX_SCORE = 10_000_000;
@@ -72,6 +73,7 @@ export const submitRun = mutation({
     if (!Number.isInteger(args.distance) || args.distance < 0 || args.distance > MAX_DISTANCE) throw new Error("Invalid distance");
     // Signed in, or a guest: a guest gets a random name on the first run.
     const userId = await ensurePlayer(ctx, guestKey);
+    await rateLimiter.limit(ctx, "submitRun", { key: userId, throws: true });
     const id = await ctx.db.insert("scores", { userId, ...args });
     await runs.insert(ctx, (await ctx.db.get(id))!);
     const best = await recordBest(ctx, { userId, ...args, runs: 1 });

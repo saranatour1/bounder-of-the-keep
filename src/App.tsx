@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useSignInWithUsernamePasskey } from "@convex-dev/auth/methods/username-passkey/react";
+import { isRateLimitError } from "@convex-dev/rate-limiter";
 import { api } from "../convex/_generated/api";
 import { GameView } from "./game/Game";
 
@@ -56,7 +57,7 @@ function useNarrow() {
 type RunResult =
   | { status: "saving" }
   | { status: "saved"; rank: number; best: boolean; name: string; ask: boolean }
-  | { status: "error" };
+  | { status: "error"; limited: boolean };
 
 export default function App() {
   const submitRun = useMutation(api.scores.submitRun);
@@ -75,7 +76,13 @@ export default function App() {
     clearLevel({ guestKey: key, level: c.level, score: c.score, time: c.time }).then(
       (r) => setLevelNote(r.newBest ? "New best for this level. The next one is open." : "Saved. The next one is open."),
       (e: unknown) =>
-        setLevelNote(String(e).includes("locked") ? "A preview: results save once the levels before it are cleared." : "Couldn't save this result."),
+        setLevelNote(
+          isRateLimitError(e)
+            ? "Too many results too quickly. Wait a moment and try again."
+            : String(e).includes("locked")
+              ? "A preview: results save once the levels before it are cleared."
+              : "Couldn't save this result.",
+        ),
     );
   };
   // On a phone the game-over sheet is small, so the name prompt opens under the game instead.
@@ -101,7 +108,7 @@ export default function App() {
     setResult({ status: "saving" });
     submitRun({ ...run, guestKey: key }).then(
       (r) => setResult({ status: "saved", ...r, ask }),
-      () => setResult({ status: "error" }),
+      (e: unknown) => setResult({ status: "error", limited: isRateLimitError(e) }),
     );
   };
 
@@ -109,7 +116,9 @@ export default function App() {
     result === null ? null : result.status === "saving" ? (
       <p className="muted">Posting your run...</p>
     ) : result.status === "error" ? (
-      <p className="muted">Couldn't post this run.</p>
+      <p className="muted">
+        {result.limited ? "Too many runs too quickly, so this one wasn't posted. Take a breath and go again." : "Couldn't post this run."}
+      </p>
     ) : (
       <>
         <p className="run-note">

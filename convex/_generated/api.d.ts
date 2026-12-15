@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as limits from "../limits.js";
 import type * as players from "../players.js";
 import type * as scores from "../scores.js";
 import type * as users from "../users.js";
@@ -21,6 +22,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  limits: typeof limits;
   players: typeof players;
   scores: typeof scores;
   users: typeof users;
@@ -58,5 +60,6 @@ export declare const components: {
   authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
   leaderboard: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"leaderboard">;
   playerRanks: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"playerRanks">;
+  rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
 };
