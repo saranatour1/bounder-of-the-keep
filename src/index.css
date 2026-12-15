@@ -59,12 +59,12 @@ p { margin: 0; }
 .hud-ball {
   width: 0.8em; height: 0.8em; border-radius: 50%;
   background: radial-gradient(circle at 32% 30%, #ef6a4f 0%, #c0321f 45%, #6e1409 100%);
-  box-shadow: 1px 2px 2px #3d362a33, 3px 5px 6px -2px #3d362a61;
+  box-shadow: 0 0 0 0.05em #6e1409, 3px 5px 6px -2px #3d362a61;
 }
 .hud-ring {
   width: 0.36em; height: 0.82em; border-radius: 50%;
-  border: 0.09em solid #b8913a;
-  box-shadow: 1px 2px 2px #3d362a33;
+  border: 0.09em solid #ffcc12;
+  box-shadow: 0 0 0 0.035em #5a3500, inset 0 0 0 0.035em #5a3500;
 }
 
 /* Paper sheets for start, level and end */

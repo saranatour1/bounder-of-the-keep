@@ -213,7 +213,7 @@ export class Game {
           this.grid[ty][tx] = ".";
           this.ringsLeft--;
           this.score += RING_POINTS;
-          this.bursts.push({ x: cx, y: cy, t: 0, color: "#b8913a" });
+          this.bursts.push({ x: cx, y: cy, t: 0, color: "#ffcc12" });
           if (this.ringsLeft === 0) this.tilesVersion++;
           this.onChange();
         } else if (c === "+" && dist < 0.8) {

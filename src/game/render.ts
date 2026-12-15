@@ -3,6 +3,9 @@ import { RADIUS, type Game } from "./engine";
 /** Palette taken from the design brief: plaster wall, ink, steel and a deep green. */
 export const C = {
   ink: "#1b1e1a",
+  skyHi: "#c4e3f8",
+  sky: "#9ccbef",
+  skyLo: "#82b9e6",
   wallHi: "#ece8e0",
   wall: "#dfdad0",
   wallLo: "#cdc7ba",
@@ -12,9 +15,13 @@ export const C = {
   red: "#c0321f",
   redHi: "#ef6a4f",
   redLo: "#6e1409",
-  brassHi: "#f1d68a",
-  brass: "#b8913a",
-  brassLo: "#6b4e16",
+  hoopHi: "#fff27a",
+  hoop: "#ffcc12",
+  hoopLo: "#e09a00",
+  hoopEdge: "#5a3500",
+  brick: "#ff3d12",
+  brickLo: "#c42a0a",
+  mortar: "#7a1a08",
 };
 
 type Cache = { canvas: HTMLCanvasElement; tile: number; version: number; level: number };
@@ -51,7 +58,7 @@ export class Renderer {
     ctx.shadowBlur = tile * 0.25;
     ctx.shadowOffsetX = tile * 0.12;
     ctx.shadowOffsetY = tile * 0.2;
-    ctx.fillStyle = C.slot;
+    ctx.fillStyle = C.mortar;
     for (let ty = 0; ty < game.h; ty++)
       for (let tx = 0; tx < game.w; tx++)
         if (game.grid[ty][tx] === "#") {
@@ -67,21 +74,24 @@ export class Renderer {
         const x = tx * tile;
         const y = ty * tile;
         if (c === "#") {
+          // Red brick with a dark mortar edge, lit from the top left.
+          ctx.fillStyle = C.mortar;
+          ctx.fillRect(x, y, tile, tile);
           const g = ctx.createLinearGradient(x, y, x + tile * 0.6, y + tile);
-          g.addColorStop(0, "#e6e1d7");
-          g.addColorStop(0.55, "#d2ccbf");
-          g.addColorStop(1, "#bdb5a6");
+          g.addColorStop(0, "#ff5a2a");
+          g.addColorStop(0.55, C.brick);
+          g.addColorStop(1, C.brickLo);
           ctx.fillStyle = g;
           ctx.beginPath();
           ctx.roundRect(x + inset, y + inset, tile - inset * 2, tile - inset * 2, r);
           ctx.fill();
-          ctx.strokeStyle = "#ffffffb3";
+          ctx.strokeStyle = "#ff9a6e";
           ctx.lineWidth = Math.max(1, tile * 0.025);
           ctx.beginPath();
           ctx.moveTo(x + inset + r, y + inset + 1);
           ctx.lineTo(x + tile - inset - r, y + inset + 1);
           ctx.stroke();
-          ctx.strokeStyle = "#3c32231f";
+          ctx.strokeStyle = "#5a120540";
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(x + inset + 0.5, y + inset + 0.5, tile - inset * 2 - 1, tile - inset * 2 - 1, r);
@@ -139,9 +149,9 @@ export class Renderer {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bg = ctx.createRadialGradient(width * 0.26, height * 0.08, 0, width * 0.26, height * 0.08, Math.hypot(width, height) * 0.9);
-    bg.addColorStop(0, C.wallHi);
-    bg.addColorStop(0.46, C.wall);
-    bg.addColorStop(1, C.wallLo);
+    bg.addColorStop(0, C.skyHi);
+    bg.addColorStop(0.46, C.sky);
+    bg.addColorStop(1, C.skyLo);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
@@ -208,14 +218,19 @@ export class Renderer {
     ctx.shadowOffsetX = tile * 0.06;
     ctx.shadowOffsetY = tile * 0.1;
     const g = ctx.createLinearGradient(cx - tile * 0.2, cy, cx + tile * 0.2, cy);
-    g.addColorStop(0, C.brassLo);
-    g.addColorStop(0.35, C.brassHi);
-    g.addColorStop(0.6, C.brass);
-    g.addColorStop(1, C.brassLo);
-    ctx.strokeStyle = g;
-    ctx.lineWidth = tile * 0.09;
+    g.addColorStop(0, C.hoopLo);
+    g.addColorStop(0.35, C.hoopHi);
+    g.addColorStop(0.6, C.hoop);
+    g.addColorStop(1, C.hoopLo);
+    // Yellow hoop with a dark outline on both edges.
+    ctx.strokeStyle = C.hoopEdge;
+    ctx.lineWidth = tile * 0.15;
     ctx.beginPath();
     ctx.ellipse(cx, cy, tile * 0.16, tile * 0.38, sway, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowColor = "transparent";
+    ctx.strokeStyle = g;
+    ctx.lineWidth = tile * 0.08;
     ctx.stroke();
     ctx.restore();
   }
@@ -256,6 +271,10 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.strokeStyle = C.redLo;
+    ctx.lineWidth = Math.max(1.5, r * 0.09);
+    ctx.stroke();
     ctx.restore();
     ctx.save();
     ctx.translate(x, y + r * (1 - syk));

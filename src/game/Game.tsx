@@ -204,7 +204,7 @@ export function GameView({
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
             <h2 id="sheet-title">Bounder of the Keep</h2>
             <p>
-              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd>. Gather every brass ring to raise the
+              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd>. Gather every golden ring to raise the
               portcullis.
             </p>
             <button className="btn" autoFocus onClick={() => game?.start()}>

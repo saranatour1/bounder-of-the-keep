@@ -28,7 +28,7 @@ export default function App() {
         <h1>
           Bounder <em>of the</em> Keep
         </h1>
-        <p className="muted">A red ball, a stone castle, and every brass ring to find.</p>
+        <p className="muted">A red ball, a stone castle, and every golden ring to find.</p>
       </header>
       <div className="layout">
         <GameView onRunEnd={onRunEnd} saveNote={saveNote} />
