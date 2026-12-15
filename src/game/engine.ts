@@ -20,8 +20,12 @@ const FLY_SPEED = 5;
 const FLAP = 8.6;
 const FLY_GRAVITY = 24;
 const FLY_MAX_FALL = 11;
-/** Flight joins the twists from this stretch on, and the first one is guaranteed there. */
-const FLIGHT_FROM = 10;
+/**
+ * The stretch from which each twist can turn up. The gentle ones come first, and flight is
+ * the late game: its first one is guaranteed at its stretch, several minutes into a run.
+ */
+const UNLOCK: Record<TwistKind, number> = { night: 5, gale: 5, moon: 15, swarm: 20, rush: 25, flight: 30 };
+const FLIGHT_FROM = UNLOCK.flight;
 export const RADIUS = 0.42;
 /** Half the hoop's height, in tiles: tall enough for the ball to pass through. */
 export const HOOP_HALF = 0.62;
@@ -170,7 +174,7 @@ export class Game {
       const previewFlight = this.previewTwist === "flight" && i === 1;
       if (previewFlight || (i >= 5 && (i - 5) % 5 === 0)) {
         const kinds = (Object.keys(TWISTS) as TwistKind[]).filter(
-          (k) => k !== this.lastTwist && (k !== "flight" || i >= FLIGHT_FROM),
+          (k) => k !== this.lastTwist && i >= UNLOCK[k],
         );
         const firstFlight = i === FLIGHT_FROM && !this.flown;
         const kind = previewFlight || firstFlight ? "flight" : kinds[Math.floor(Math.random() * kinds.length)];

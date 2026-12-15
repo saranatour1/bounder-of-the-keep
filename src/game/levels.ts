@@ -147,7 +147,8 @@ export function opening(): string[][] {
 
 /** One stretch of course for the given index. With `swarm`, fliers hang over the gaps too. */
 export function stretch(index: number, swarm = false): string[][] {
-  const d = index / 2;
+  // Difficulty climbs by one every three stretches, so the hard pieces take a while to show up.
+  const d = index / 3;
   const gap = Math.max(1, 4 - Math.floor(d / 2));
   const cols: string[][] = [];
   cols.push(...flat(gap, index % 3 === 2 ? { flag: true } : index % 8 === 7 ? { life: true } : {}));
