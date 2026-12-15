@@ -87,6 +87,8 @@ export class Game {
   prevAngle = 0;
   /** How far the clock is between the last step and the next, from 0 to 1. */
   alpha = 1;
+  /** Seconds since the last flap, for the wing stroke. */
+  flapT = 99;
   private coyote = 0;
   private buffer = 0;
   private jumpHeld = false;
@@ -290,6 +292,7 @@ export class Game {
   /** Advance the simulation by one fixed step of h seconds. */
   step(h: number) {
     this.time += h;
+    this.flapT += h;
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
@@ -387,6 +390,7 @@ export class Game {
     this.vx += (target - this.vx) * Math.min(1, h * 3);
     if (pressed) {
       this.vy = -FLAP;
+      this.flapT = 0;
       this.squashV -= 7;
       this.emit(this.x - RADIUS * 0.6, this.y + RADIUS * 0.3, 5, "#fff6e8", 2.2, 3, 0.4, 0.07);
       this.onSound("jump", 0.6);

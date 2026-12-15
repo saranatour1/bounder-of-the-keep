@@ -163,6 +163,8 @@ export class Renderer {
   /** Eased values, so changes of state fade in and out rather than switch. */
   private stretchView = 0;
   private nightK = 0;
+  /** How far the wings are out: 0 folded away, 1 spread for flight. */
+  private wingK = 0;
 
   draw(ctx: CanvasRenderingContext2D, game: Game, width: number, height: number, dpr: number) {
     const calm = this.calm();
@@ -281,7 +283,19 @@ export class Renderer {
       // Squash on landing, stretch along the fall when airborne.
       const target = calm || game.grounded ? 0 : Math.min(0.22, Math.abs(game.vy) / 60);
       this.stretchView += (target - this.stretchView) * towards(22);
-      this.ball(ctx, bx * tile, by * tile, RADIUS * tile, ang, calm ? 0 : game.squash, this.stretchView);
+      // Wings sprout for flight, beat on each flap, and fold away on landing.
+      this.wingK += ((game.twist === "flight" ? 1 : 0) - this.wingK) * towards(7);
+      const wk = this.wingK < 0.01 ? 0 : easeOutBack(Math.min(1, this.wingK));
+      let stroke = 0;
+      if (!calm) {
+        const p = game.flapT;
+        const down = p < 0.07 ? easeOutCubic(p / 0.07) : Math.max(0, 1 - easeInOut(Math.min(1, (p - 0.07) / 0.3)));
+        stroke = 0.15 - down * 1.15 + Math.sin(game.time * 7) * 0.08 * (1 - down);
+      }
+      const r = RADIUS * tile;
+      if (wk > 0) this.wing(ctx, bx * tile + r * 0.12, by * tile, r, wk, stroke + 0.3, false);
+      this.ball(ctx, bx * tile, by * tile, r, ang, calm ? 0 : game.squash, this.stretchView);
+      if (wk > 0) this.wing(ctx, bx * tile - r * 0.05, by * tile + r * 0.05, r, wk, stroke, true);
     } else this.trail = [];
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "front");
 
@@ -544,6 +558,47 @@ export class Renderer {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  }
+
+  /**
+   * A wing: a parchment-cream blade with three rounded feather tips and an ink outline,
+   * pivoting at the ball's shoulder and pointing back and up. The back wing is shaded.
+   */
+  private wing(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, k: number, angle: number, front: boolean) {
+    const L = r * 2.2;
+    ctx.save();
+    ctx.translate(x, y - r * 0.2);
+    ctx.rotate(angle);
+    ctx.scale(k, k);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-L * 0.42, -L * 0.62, -L, -L * 0.46);
+    ctx.quadraticCurveTo(-L * 0.94, -L * 0.2, -L * 0.76, -L * 0.22);
+    ctx.quadraticCurveTo(-L * 0.7, -L * 0.02, -L * 0.5, -L * 0.06);
+    ctx.quadraticCurveTo(-L * 0.4, L * 0.13, -L * 0.22, L * 0.06);
+    ctx.quadraticCurveTo(-L * 0.08, L * 0.12, 0, 0);
+    ctx.closePath();
+    if (front) {
+      const g = ctx.createLinearGradient(0, -L * 0.5, -L * 0.6, L * 0.1);
+      g.addColorStop(0, "#fffaf0");
+      g.addColorStop(1, "#e4dccb");
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = "#c9c0ad";
+    ctx.fill();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = r * 0.08;
+    ctx.strokeStyle = "#3d362a";
+    ctx.stroke();
+    // Two feather lines from the shoulder into the gaps between the tips.
+    ctx.lineWidth = r * 0.045;
+    ctx.strokeStyle = front ? "#3d362a99" : "#3d362a66";
+    ctx.beginPath();
+    ctx.moveTo(-L * 0.1, -L * 0.06);
+    ctx.quadraticCurveTo(-L * 0.45, -L * 0.22, -L * 0.74, -L * 0.24);
+    ctx.moveTo(-L * 0.08, L * 0.0);
+    ctx.quadraticCurveTo(-L * 0.3, -L * 0.04, -L * 0.48, -L * 0.07);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private ball(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number, squash: number, stretch: number) {
