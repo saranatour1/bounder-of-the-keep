@@ -37,7 +37,7 @@ function HudBar({ hud }: { hud: Hud }) {
         <i className="hud-ring" aria-hidden="true" />
         <em>×{hud.rings}</em>
       </span>
-      {hud.combo > 1 && <span className="hud-combo">Combo ×{Math.min(hud.combo, 5)}</span>}
+      {hud.combo > 1 && <span key={hud.combo} className="hud-combo">Combo ×{Math.min(hud.combo, 5)}</span>}
       <span className="hud-level">
         Stage {hud.stage} · {hud.distance} m
       </span>
@@ -130,7 +130,11 @@ export function GameView({
     if (inCanvas) canvas.onpaint = paint;
     const loop = createLoop(
       (h) => game.step(h),
-      () => (inCanvas ? canvas.requestPaint!() : paint()),
+      (alpha) => {
+        game.alpha = alpha;
+        if (inCanvas) canvas.requestPaint!();
+        else paint();
+      },
     );
 
     const keys: Record<string, keyof Input> = {

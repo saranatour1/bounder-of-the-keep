@@ -158,6 +158,10 @@ export class Renderer {
   };
   private sky: [number, number, number][] = Renderer.SKIES.day.map((c) => [...c] as [number, number, number]);
   private trail: { x: number; y: number }[] = [];
+  private lastDraw = 0;
+  /** Eased values, so changes of state fade in and out rather than switch. */
+  private stretchView = 0;
+  private nightK = 0;
 
   draw(ctx: CanvasRenderingContext2D, game: Game, width: number, height: number, dpr: number) {
     const calm = this.calm();
@@ -165,19 +169,29 @@ export class Renderer {
     const viewW = width / tile;
     const viewH = height / tile;
     const twist = game.twist;
+    // Frame time, for easing that feels the same at 60 Hz and 144 Hz.
+    const now = performance.now();
+    const dt = this.lastDraw ? Math.min(0.1, (now - this.lastDraw) / 1000) : 1 / 60;
+    this.lastDraw = now;
+    const towards = (rate: number) => (calm ? 1 : 1 - Math.exp(-rate * dt));
+    // Draw the ball between its last two physics steps, so motion is even at any refresh rate.
+    const a = game.alpha;
+    const bx = game.prevX + (game.x - game.prevX) * a;
+    const by = game.prevY + (game.y - game.prevY) * a;
+    const ang = game.prevAngle + (game.angle - game.prevAngle) * a;
 
     // Camera leads the ball in the direction it rolls, and keeps the floor at the bottom edge.
     const lead = calm ? 0 : Math.max(-2, Math.min(3, game.vx * 0.45));
-    const tx = Math.max(0, game.x - viewW * 0.38 + lead);
+    const tx = Math.max(0, bx - viewW * 0.38 + lead);
     const ty = Math.max(0, game.h - viewH);
-    const ease = calm ? 1 : 0.1;
+    const ease = towards(6);
     this.camX += (tx - this.camX) * ease;
     this.camY += (ty - this.camY) * ease;
     if (game.h < viewH) this.camY = (game.h - viewH) / 2;
 
     // Sky eases toward the twist's colours.
     const target = Renderer.SKIES[twist ?? "day"];
-    const k = calm ? 1 : 0.03;
+    const k = towards(1.8);
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) this.sky[i][j] += (target[i][j] - this.sky[i][j]) * k;
     const rgb = (c: number[]) => `rgb(${c.map((v) => Math.round(v)).join(",")})`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -194,8 +208,11 @@ export class Renderer {
     let sx = 0;
     let sy = 0;
     if (!calm && game.shake > 0) {
-      sx = (Math.random() - 0.5) * game.shake * tile * 0.3;
-      sy = (Math.random() - 0.5) * game.shake * tile * 0.3;
+      // Smooth noise rather than a fresh random jump every frame.
+      const t = game.time;
+      const amp = game.shake * game.shake * 4 * tile * 0.15;
+      sx = (Math.sin(t * 53) + Math.sin(t * 31.7) * 0.6) * amp;
+      sy = (Math.sin(t * 47.3 + 1.7) + Math.sin(t * 29.1) * 0.6) * amp;
     }
     ctx.translate(Math.round((-this.camX * tile + sx) * dpr) / dpr, Math.round((-this.camY * tile + sy) * dpr) / dpr);
 
@@ -225,30 +242,31 @@ export class Renderer {
 
     for (const b of game.bursts) {
       const kk = b.t / 0.8;
+      const grow = easeOutCubic(kk);
       ctx.strokeStyle = b.color;
-      ctx.globalAlpha = 1 - kk;
-      ctx.lineWidth = tile * 0.06 * (1 - kk);
+      ctx.globalAlpha = (1 - kk) * (1 - kk) * easeOutCubic(Math.min(1, kk / 0.08));
+      ctx.lineWidth = tile * 0.07 * (1 - grow * 0.8);
       ctx.beginPath();
-      ctx.arc(b.x * tile, b.y * tile, tile * (0.3 + kk * (calm ? 0.3 : 1.1)), 0, Math.PI * 2);
+      ctx.arc(b.x * tile, b.y * tile, tile * (0.3 + grow * (calm ? 0.3 : 1.1)), 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
 
     if (game.dying <= 0) {
       // Soft contact shadow on whatever is below the ball, smaller the higher it flies.
-      let fy = Math.floor(game.y);
-      while (fy < game.h && !game.solid(Math.floor(game.x), fy) && !"/\\".includes(game.grid[fy]?.[Math.floor(game.x)] ?? "")) fy++;
-      const gap = Math.max(0, fy - (game.y + RADIUS));
+      let fy = Math.floor(by);
+      while (fy < game.h && !game.solid(Math.floor(bx), fy) && !"/\\".includes(game.grid[fy]?.[Math.floor(bx)] ?? "")) fy++;
+      const gap = Math.max(0, fy - (by + RADIUS));
       const shadowK = Math.max(0, 1 - gap / 4);
       if (shadowK > 0) {
         ctx.fillStyle = `rgba(60, 20, 8, ${0.28 * shadowK})`;
         ctx.beginPath();
-        ctx.ellipse(game.x * tile, fy * tile, RADIUS * tile * (0.5 + 0.5 * shadowK), RADIUS * tile * 0.18, 0, 0, Math.PI * 2);
+        ctx.ellipse(bx * tile, fy * tile, RADIUS * tile * (0.5 + 0.5 * shadowK), RADIUS * tile * 0.18, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       // Faint trail when moving fast.
       const speed = Math.hypot(game.vx, game.vy);
-      if (!calm && speed > 4) this.trail.push({ x: game.x, y: game.y });
+      if (!calm && speed > 4) this.trail.push({ x: bx, y: by });
       else this.trail.shift();
       if (this.trail.length > 7) this.trail.shift();
       this.trail.forEach((t, i) => {
@@ -260,26 +278,29 @@ export class Renderer {
       });
       ctx.globalAlpha = 1;
       // Squash on landing, stretch along the fall when airborne.
-      const stretch = calm || game.grounded ? 0 : Math.min(0.22, Math.abs(game.vy) / 60);
-      this.ball(ctx, game.x * tile, game.y * tile, RADIUS * tile, game.angle, calm ? 0 : game.squash, stretch);
+      const target = calm || game.grounded ? 0 : Math.min(0.22, Math.abs(game.vy) / 60);
+      this.stretchView += (target - this.stretchView) * towards(22);
+      this.ball(ctx, bx * tile, by * tile, RADIUS * tile, ang, calm ? 0 : game.squash, this.stretchView);
     } else this.trail = [];
     for (const [hx, hy] of hoops) this.hoop(ctx, hx, hy, tile, "front");
 
     for (const q of game.particles) {
-      const a = 1 - q.t / q.life;
-      ctx.globalAlpha = Math.max(0, a);
+      const left = Math.max(0, 1 - q.t / q.life);
+      ctx.globalAlpha = left * left * (3 - 2 * left);
       ctx.fillStyle = q.color;
       ctx.beginPath();
-      ctx.arc(q.x * tile, q.y * tile, q.size * tile * (0.5 + a * 0.5), 0, Math.PI * 2);
+      ctx.arc(q.x * tile, q.y * tile, q.size * tile * (0.5 + left * 0.5), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
     // Night: darkness everywhere but a pool of light round the ball, and the hoops glow.
-    if (twist === "night" || (dark && !twist)) {
-      const bx = game.x * tile;
-      const by = game.y * tile;
-      const g = ctx.createRadialGradient(bx, by, tile * 1.6, bx, by, tile * 6);
+    this.nightK += ((twist === "night" || (dark && !twist) ? 1 : 0) - this.nightK) * towards(1.5);
+    if (this.nightK > 0.01) {
+      ctx.globalAlpha = this.nightK;
+      const lx = bx * tile;
+      const ly = by * tile;
+      const g = ctx.createRadialGradient(lx, ly, tile * 1.6, lx, ly, tile * 6);
       g.addColorStop(0, "rgba(6, 10, 28, 0)");
       g.addColorStop(1, "rgba(6, 10, 28, 0.78)");
       ctx.fillStyle = g;
@@ -288,23 +309,33 @@ export class Renderer {
         const hg = ctx.createRadialGradient((hx + 0.5) * tile, (hy + 0.5) * tile, 0, (hx + 0.5) * tile, (hy + 0.5) * tile, tile * 1.2);
         hg.addColorStop(0, "rgba(255, 214, 80, 0.55)");
         hg.addColorStop(1, "rgba(255, 214, 80, 0)");
+        ctx.globalAlpha = this.nightK * (calm ? 1 : 0.85 + 0.15 * Math.sin(game.time * 2.2 + hx));
         ctx.fillStyle = hg;
         ctx.fillRect((hx - 1) * tile, (hy - 1) * tile, tile * 3, tile * 3);
       }
+      ctx.globalAlpha = 1;
     }
 
     // Score pop-ups float up and fade.
     ctx.textAlign = "center";
     for (const q of game.popups) {
       const kk = q.t / 1.1;
-      ctx.globalAlpha = 1 - kk * kk;
+      // Pop in with a little overshoot, drift up and slow down, then fade out.
+      const pop = calm ? 1 : easeOutBack(Math.min(1, kk / 0.18));
+      const fade = kk < 0.6 ? 1 : 1 - easeInOut((kk - 0.6) / 0.4);
+      ctx.globalAlpha = Math.min(1, kk / 0.06) * fade;
+      const py = (q.y - (calm ? 0 : easeOutCubic(kk) * 0.9)) * tile;
+      ctx.save();
+      ctx.translate(q.x * tile, py);
+      ctx.scale(pop, pop);
       ctx.font = `italic ${Math.round(tile * 0.42)}px Newsreader, Georgia, serif`;
-      const py = (q.y - (calm ? 0 : kk * 0.9)) * tile;
       ctx.lineWidth = tile * 0.08;
+      ctx.lineJoin = "round";
       ctx.strokeStyle = "#5a1205";
-      ctx.strokeText(q.text, q.x * tile, py);
+      ctx.strokeText(q.text, 0, 0);
       ctx.fillStyle = "#fff7e0";
-      ctx.fillText(q.text, q.x * tile, py);
+      ctx.fillText(q.text, 0, 0);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -335,7 +366,9 @@ export class Renderer {
       ctx.stroke();
     }
     if (!calm && game.flash) {
-      ctx.globalAlpha = 0.35 * (1 - game.flash.t / game.flash.dur);
+      // A quick fade in, then a long soft fade out, instead of a hard white frame.
+      const ft = game.flash.t / game.flash.dur;
+      ctx.globalAlpha = 0.3 * easeOutCubic(Math.min(1, ft / 0.15)) * (1 - easeInOut(ft));
       ctx.fillStyle = game.flash.color;
       ctx.fillRect(0, 0, width, height);
       ctx.globalAlpha = 1;
@@ -555,4 +588,17 @@ export class Renderer {
     ctx.fill();
     ctx.restore();
   }
+}
+
+function easeOutCubic(t: number) {
+  return 1 - (1 - t) ** 3;
+}
+
+function easeInOut(t: number) {
+  return t * t * (3 - 2 * t);
+}
+
+function easeOutBack(t: number) {
+  const c = 1.6;
+  return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
 }

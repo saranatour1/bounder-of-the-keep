@@ -2,7 +2,8 @@
 const H = 1 / 240;
 const MAX_DT = 1 / 30;
 
-export function createLoop(step: (h: number) => void, draw: () => void) {
+/** draw gets alpha, how far the clock sits between the last step and the next, for interpolation. */
+export function createLoop(step: (h: number) => void, draw: (alpha: number) => void) {
   let last = performance.now();
   let acc = 0;
   let raf = 0;
@@ -14,7 +15,7 @@ export function createLoop(step: (h: number) => void, draw: () => void) {
       step(H);
       acc -= H;
     }
-    draw();
+    draw(acc / H);
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);

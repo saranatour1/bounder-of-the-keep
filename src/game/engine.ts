@@ -9,6 +9,12 @@ const MAX_SPEED = 6.5;
 const FRICTION = 11;
 const RESTITUTION = 0.5;
 const BOUNCE_MIN = 4.5;
+/** Forgiveness: a jump still counts just after rolling off a ledge, or just before landing. */
+const COYOTE = 0.09;
+const JUMP_BUFFER = 0.12;
+/** Squash and stretch is a damped spring, so the ball wobbles back instead of snapping. */
+const SQUASH_K = 360;
+const SQUASH_DAMP = 20;
 export const RADIUS = 0.42;
 /** Half the hoop's height, in tiles: tall enough for the ball to pass through. */
 export const HOOP_HALF = 0.62;
@@ -62,6 +68,16 @@ export class Game {
   vy = 0;
   angle = 0;
   squash = 0;
+  squashV = 0;
+  /** Where the ball was one step ago; the renderer blends toward the current position. */
+  prevX = 0;
+  prevY = 0;
+  prevAngle = 0;
+  /** How far the clock is between the last step and the next, from 0 to 1. */
+  alpha = 1;
+  private coyote = 0;
+  private buffer = 0;
+  private jumpHeld = false;
   spawnX = 0;
   spawnY = 0;
   grounded = false;
@@ -225,6 +241,18 @@ export class Game {
     this.vx = 0;
     this.vy = 0;
     this.dying = 0;
+    this.squash = 0;
+    this.squashV = 0;
+    this.coyote = 0;
+    this.buffer = 0;
+    this.snap();
+  }
+
+  /** Line the drawn position up with the real one, so a respawn doesn't streak across the screen. */
+  snap() {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevAngle = this.angle;
   }
 
   solid(tx: number, ty: number) {
@@ -235,7 +263,13 @@ export class Game {
   /** Advance the simulation by one fixed step of h seconds. */
   step(h: number) {
     this.time += h;
-    this.squash = Math.max(0, this.squash - h * 6);
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevAngle = this.angle;
+    // Semi-implicit spring: positive squashes flat, negative stretches tall.
+    this.squashV += (-SQUASH_K * this.squash - SQUASH_DAMP * this.squashV) * h;
+    this.squash = Math.max(-0.6, Math.min(1, this.squash + this.squashV * h));
+    if (Math.abs(this.squash) < 1e-4 && Math.abs(this.squashV) < 1e-3) this.squash = this.squashV = 0;
     this.shake = Math.max(0, this.shake - h * 3);
     for (const b of this.bursts) b.t += h;
     if (this.bursts.length && this.bursts[0].t > 0.8) this.bursts = this.bursts.filter((b) => b.t <= 0.8);
@@ -293,10 +327,19 @@ export class Game {
     }
     if (this.twist === "gale") this.vx -= (5 + 3 * Math.sin(this.time * 1.7)) * h;
     this.vx = Math.max(-maxSpeed, Math.min(maxSpeed, this.vx));
-    if (this.input.jump && this.grounded) {
+    // Coyote time and a jump buffer make the timing forgiving.
+    const pressed = this.input.jump && !this.jumpHeld;
+    this.jumpHeld = this.input.jump;
+    this.coyote = this.grounded ? COYOTE : Math.max(0, this.coyote - h);
+    this.buffer = pressed ? JUMP_BUFFER : Math.max(0, this.buffer - h);
+    if ((this.buffer > 0 || this.input.jump) && this.coyote > 0) {
       this.vy = moon ? -JUMP * 0.78 : -JUMP;
       this.emit(this.x, this.y + RADIUS, 4, "#fff6e8", 2, 6, 0.35, 0.07);
       this.grounded = false;
+      this.coyote = 0;
+      this.buffer = 0;
+      // A quick stretch upward on takeoff, which springs back in the air.
+      this.squashV -= 9;
       this.onSound("jump");
     }
     this.vy = Math.min(this.vy + gravity * h, 22);
@@ -335,7 +378,8 @@ export class Game {
       this.vx -= (1 + e) * vn * nx;
       this.vy -= (1 + e) * vn * ny;
       if (hard) {
-        this.squash = Math.min(1, -vn / 14);
+        // Kick the spring rather than set it, so the squash builds over a few milliseconds.
+        this.squashV += Math.min(1, -vn / 14) * 32;
         this.shake = Math.max(this.shake, Math.min(0.25, -vn / 60));
         this.onSound("bounce", Math.min(1, -vn / 16));
         if (ny < -0.6) this.emit(this.x, this.y + RADIUS * 0.9, Math.min(10, Math.round(-vn / 2)), "#fff6e8", 2.5, 7, 0.45, 0.08);
