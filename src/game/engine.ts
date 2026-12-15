@@ -1,4 +1,4 @@
-import { LEVELS } from "./levels";
+import { opening, ROWS, stretch } from "./levels";
 
 /** Physics constants, in tiles and seconds. */
 const GRAVITY = 32;
@@ -9,29 +9,33 @@ const FRICTION = 11;
 const RESTITUTION = 0.5;
 const BOUNCE_MIN = 4.5;
 export const RADIUS = 0.42;
+/** Half the hoop's height, in tiles: tall enough for the ball to pass through. */
+export const HOOP_HALF = 0.62;
 
 export const RING_POINTS = 500;
 export const CHECKPOINT_POINTS = 250;
 export const LIFE_POINTS = 1000;
-export const LEVEL_POINTS = 2000;
+export const DISTANCE_POINTS = 10;
+const LOOKAHEAD = 64;
 
-export type Status = "ready" | "playing" | "levelDone" | "gameOver" | "won";
+export type Status = "ready" | "playing" | "gameOver";
 export type Input = { left: boolean; right: boolean; jump: boolean };
 export type Hud = {
   lives: number;
-  ringsLeft: number;
+  rings: number;
   score: number;
-  level: number;
-  levelName: string;
+  distance: number;
+  stage: number;
   status: Status;
 };
 export type Burst = { x: number; y: number; t: number; color: string };
 
 export class Game {
+  /** grid[row][column]; columns are appended as the ball heads right. */
   grid: string[][] = [];
   w = 0;
-  h = 0;
-  level = 0;
+  h = ROWS;
+  stretches = 0;
   x = 0;
   y = 0;
   vx = 0;
@@ -42,57 +46,72 @@ export class Game {
   spawnY = 0;
   grounded = false;
   lives = 3;
+  rings = 0;
   score = 0;
-  ringsLeft = 0;
+  bestX = 0;
   status: Status = "ready";
   dying = 0;
   time = 0;
   shake = 0;
   bursts: Burst[] = [];
-  /** Bumped whenever a static tile changes, so the renderer rebuilds its cache. */
+  /** Bumped whenever the course is rebuilt, so the renderer drops its cache. */
   tilesVersion = 0;
+  private lastStage = 1;
 
   constructor(
     readonly input: Input,
     readonly onChange: () => void,
   ) {
-    this.load(0);
+    this.reset();
+  }
+
+  get distance() {
+    return Math.max(0, Math.floor(this.bestX - this.spawnStart));
+  }
+  private spawnStart = 0;
+
+  /** Stages tick over every 60 tiles; the generator ramps difficulty by stretch. */
+  get stage() {
+    return 1 + Math.floor(this.distance / 60);
   }
 
   hud(): Hud {
     return {
       lives: this.lives,
-      ringsLeft: this.ringsLeft,
+      rings: this.rings,
       score: this.score,
-      level: this.level + 1,
-      levelName: LEVELS[this.level].name,
+      distance: this.distance,
+      stage: this.stage,
       status: this.status,
     };
   }
 
-  load(index: number) {
-    const map = LEVELS[index].map;
-    const inner = map[0].length;
-    const wall = "#".repeat(inner + 2);
-    const rows = [wall, ...map.map((r) => `#${r}#`), wall];
-    this.grid = rows.map((r) => r.split(""));
-    this.h = this.grid.length;
+  private append(cols: string[][]) {
+    for (const col of cols) for (let r = 0; r < ROWS; r++) this.grid[r].push(col[r]);
     this.w = this.grid[0].length;
-    this.level = index;
-    this.ringsLeft = 0;
-    for (let ty = 0; ty < this.h; ty++)
-      for (let tx = 0; tx < this.w; tx++) {
-        const c = this.grid[ty][tx];
-        if (c === "o") this.ringsLeft++;
-        if (c === "S") {
-          this.spawnX = tx + 0.5;
-          this.spawnY = ty + 1 - RADIUS;
-          this.grid[ty][tx] = ".";
-        }
-      }
+  }
+
+  private ensureAhead() {
+    while (this.w < this.x + LOOKAHEAD) this.append(stretch(this.stretches++));
+  }
+
+  reset() {
+    this.grid = Array.from({ length: ROWS }, () => []);
+    this.w = 0;
+    this.stretches = 0;
+    this.append(opening());
+    this.spawnX = 2.5;
+    this.spawnY = ROWS - 1 - RADIUS;
+    this.spawnStart = this.spawnX;
+    this.bestX = this.spawnX;
+    this.lives = 3;
+    this.rings = 0;
+    this.score = 0;
+    this.lastStage = 1;
     this.bursts = [];
     this.tilesVersion++;
     this.respawn();
+    this.ensureAhead();
   }
 
   start() {
@@ -100,18 +119,8 @@ export class Game {
     this.onChange();
   }
 
-  nextLevel() {
-    if (this.level + 1 < LEVELS.length) {
-      this.load(this.level + 1);
-      this.status = "playing";
-    } else this.status = "won";
-    this.onChange();
-  }
-
   restart() {
-    this.lives = 3;
-    this.score = 0;
-    this.load(0);
+    this.reset();
     this.status = "playing";
     this.onChange();
   }
@@ -126,8 +135,7 @@ export class Game {
 
   solid(tx: number, ty: number) {
     if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return true;
-    const c = this.grid[ty][tx];
-    return c === "#" || (c === "E" && this.ringsLeft > 0);
+    return this.grid[ty][tx] === "#";
   }
 
   /** Advance the simulation by one fixed step of h seconds. */
@@ -161,6 +169,21 @@ export class Game {
     this.angle += (this.vx * h) / RADIUS;
     this.collide();
     this.pickups();
+
+    if (this.x > this.bestX) {
+      const before = Math.floor(this.bestX);
+      this.bestX = this.x;
+      const gained = Math.floor(this.bestX) - before;
+      if (gained > 0) {
+        this.score += gained * DISTANCE_POINTS;
+        if (this.stage !== this.lastStage) {
+          this.lastStage = this.stage;
+          this.bursts.push({ x: this.x, y: this.y, t: 0, color: "#ffffff" });
+        }
+        this.onChange();
+      }
+      this.ensureAhead();
+    }
   }
 
   private collide() {
@@ -209,12 +232,11 @@ export class Game {
         const cx = tx + 0.5;
         const cy = ty + 0.5;
         const dist = Math.hypot(this.x - cx, this.y - cy);
-        if (c === "o" && Math.abs(this.x - cx) < 0.45 && Math.abs(this.y - cy) < 0.75) {
+        if (c === "o" && Math.abs(this.x - cx) < 0.3 && Math.abs(this.y - cy) < HOOP_HALF) {
           this.grid[ty][tx] = ".";
-          this.ringsLeft--;
+          this.rings++;
           this.score += RING_POINTS;
           this.bursts.push({ x: cx, y: cy, t: 0, color: "#ffcc12" });
-          if (this.ringsLeft === 0) this.tilesVersion++;
           this.onChange();
         } else if (c === "+" && dist < 0.8) {
           this.grid[ty][tx] = ".";
@@ -233,11 +255,6 @@ export class Game {
           const nx = Math.max(tx + 0.12, Math.min(this.x, tx + 0.88));
           const ny = Math.max(ty + 0.45, Math.min(this.y, ty + 1));
           if (Math.hypot(this.x - nx, this.y - ny) < RADIUS * 0.9) return this.die();
-        } else if (c === "E" && this.ringsLeft === 0 && Math.abs(this.x - cx) < 0.9 && Math.abs(this.y - cy) < 1) {
-          this.score += LEVEL_POINTS * (this.level + 1);
-          this.status = this.level + 1 < LEVELS.length ? "levelDone" : "won";
-          this.onChange();
-          return;
         }
       }
   }

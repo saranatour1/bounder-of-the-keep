@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Game, type Hud, type Input } from "./engine";
-import { LEVELS } from "./levels";
 import { createLoop } from "./loop";
 import { Renderer } from "./render";
 import { Switch } from "./Switch";
@@ -33,12 +32,12 @@ function HudBar({ hud }: { hud: Hud }) {
         <i className="hud-ball" aria-hidden="true" />
         <em>×{hud.lives}</em>
       </span>
-      <span className="hud-item" aria-label={`${hud.ringsLeft} rings to find`}>
+      <span className="hud-item" aria-label={`${hud.rings} hoops`}>
         <i className="hud-ring" aria-hidden="true" />
-        <em>×{hud.ringsLeft}</em>
+        <em>×{hud.rings}</em>
       </span>
       <span className="hud-level">
-        {hud.level}. {hud.levelName}
+        Stage {hud.stage} · {hud.distance} m
       </span>
       <span className="hud-score" aria-label={`Score ${hud.score}`}>
         {pad(hud.score)}
@@ -51,7 +50,7 @@ export function GameView({
   onRunEnd,
   saveNote,
 }: {
-  onRunEnd: (run: { score: number; level: number; completed: boolean }) => void;
+  onRunEnd: (run: { score: number; distance: number }) => void;
   saveNote: string | null;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -72,9 +71,9 @@ export function GameView({
     const game = new Game(inputRef.current, () => {
       const next = game.hud();
       setHud(next);
-      if ((next.status === "gameOver" || next.status === "won") && !reported.current) {
+      if (next.status === "gameOver" && !reported.current) {
         reported.current = true;
-        onRunEndRef.current({ score: next.score, level: next.level, completed: next.status === "won" });
+        onRunEndRef.current({ score: next.score, distance: next.distance });
       }
       if (next.status === "playing") reported.current = false;
     });
@@ -186,7 +185,7 @@ export function GameView({
           }}
           className="stage-canvas"
           role="img"
-          aria-label="A red ball rolling through the castle"
+          aria-label="A red ball rolling along an endless brick rampart"
         >
           {inCanvas && hud && (
             <div className="hud" ref={hudRef} {...{ drawable: "" }}>
@@ -202,36 +201,28 @@ export function GameView({
 
         {hud?.status === "ready" && (
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
-            <h2 id="sheet-title">Bounder of the Keep</h2>
+            <h2 id="sheet-title">Rampart Rebound</h2>
             <p>
-              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd>. Gather every golden ring to raise the
-              portcullis.
+              Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd>. Roll through golden hoops, dodge the
+              spikes, and see how far the wall goes. It never ends, and it gets meaner.
             </p>
             <button className="btn" autoFocus onClick={() => game?.start()}>
-              Begin
+              Start rolling
             </button>
           </div>
         )}
-        {hud?.status === "levelDone" && (
+        {hud?.status === "gameOver" && (
           <div className="sheet" role="dialog" aria-labelledby="sheet-title">
-            <h2 id="sheet-title">
-              <em>{hud.levelName}</em> cleared
-            </h2>
-            <p>Next: {LEVELS[hud.level]?.name}</p>
-            <button className="btn" autoFocus onClick={() => game?.nextLevel()}>
-              Onward
-            </button>
-          </div>
-        )}
-        {(hud?.status === "gameOver" || hud?.status === "won") && (
-          <div className="sheet" role="dialog" aria-labelledby="sheet-title">
-            <h2 id="sheet-title">{hud.status === "won" ? "The keep is yours" : "The ball rests"}</h2>
+            <h2 id="sheet-title">Out of balls</h2>
             <p className="sheet-score">
               <em>{pad(hud.score)}</em>
             </p>
+            <p>
+              {hud.distance} m, {hud.rings} {hud.rings === 1 ? "hoop" : "hoops"}, stage {hud.stage}
+            </p>
             {saveNote && <p className="muted">{saveNote}</p>}
             <button className="btn" autoFocus onClick={() => game?.restart()}>
-              Play again
+              Roll again
             </button>
           </div>
         )}

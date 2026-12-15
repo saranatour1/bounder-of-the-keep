@@ -7,7 +7,6 @@ export default defineSchema({
   scores: defineTable({
     userId: v.id("users"),
     score: v.number(),
-    level: v.number(),
-    completed: v.boolean(),
+    distance: v.number(),
   }).index("by_user_score", ["userId", "score"]),
 });

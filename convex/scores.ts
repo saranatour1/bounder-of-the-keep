@@ -5,8 +5,8 @@ import { components } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 
-const MAX_SCORE = 100_000;
-const LEVEL_COUNT = 3;
+const MAX_SCORE = 10_000_000;
+const MAX_DISTANCE = 1_000_000;
 
 /** Every run, sorted by score: ranks, counts and averages in O(log n). */
 const leaderboard = new TableAggregate<{
@@ -24,13 +24,13 @@ async function rankOf(ctx: Parameters<typeof leaderboard.count>[0], score: numbe
 }
 
 export const submitRun = mutation({
-  args: { score: v.number(), level: v.number(), completed: v.boolean() },
+  args: { score: v.number(), distance: v.number() },
   returns: v.object({ rank: v.number(), best: v.boolean() }),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Sign in to save your score.");
     if (!Number.isInteger(args.score) || args.score < 0 || args.score > MAX_SCORE) throw new Error("Invalid score");
-    if (!Number.isInteger(args.level) || args.level < 1 || args.level > LEVEL_COUNT) throw new Error("Invalid level");
+    if (!Number.isInteger(args.distance) || args.distance < 0 || args.distance > MAX_DISTANCE) throw new Error("Invalid distance");
     const previous = await ctx.db
       .query("scores")
       .withIndex("by_user_score", (q) => q.eq("userId", userId))
@@ -50,8 +50,7 @@ export const top = query({
       id: v.id("scores"),
       username: v.string(),
       score: v.number(),
-      level: v.number(),
-      completed: v.boolean(),
+      distance: v.number(),
     }),
   ),
   handler: async (ctx) => {
@@ -61,7 +60,7 @@ export const top = query({
       const doc = await ctx.db.get(item.id);
       if (!doc) continue;
       const username = await ctx.runQuery(components.authUsername.public.getUsername, { userId: doc.userId });
-      rows.push({ id: doc._id, username: username ?? "A traveler", score: doc.score, level: doc.level, completed: doc.completed });
+      rows.push({ id: doc._id, username: username ?? "A traveler", score: doc.score, distance: doc.distance });
     }
     return rows;
   },
