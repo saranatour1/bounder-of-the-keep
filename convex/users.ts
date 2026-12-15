@@ -3,6 +3,7 @@ import { cleanName, currentPlayer, ensurePlayer, findGuest, nameOf } from "./pla
 import { components } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { rateLimiter } from "./limits";
 
 export const createUser = internalMutation({
   args: {
@@ -79,6 +80,7 @@ export const clearLevel = mutation({
     if (!Number.isInteger(score) || score < 0 || score > 10_000_000) throw new Error("Invalid score");
     if (!Number.isInteger(time) || time < 1 || time > 86_400) throw new Error("Invalid time");
     const userId = await ensurePlayer(ctx, guestKey);
+    await rateLimiter.limit(ctx, "clearLevel", { key: userId, throws: true });
     const user = await ctx.db.get(userId);
     const list = user?.levels ?? [];
     // Levels open in order: clearing one needs the one before it.
