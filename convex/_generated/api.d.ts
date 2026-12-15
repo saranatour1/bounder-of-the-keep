@@ -55,5 +55,6 @@ export declare const components: {
   authPasskey: import("@convex-dev/auth/components/passkey/_generated/component.js").ComponentApi<"authPasskey">;
   authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
   leaderboard: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"leaderboard">;
+  playerRanks: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"playerRanks">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
 };

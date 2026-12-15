@@ -55,52 +55,116 @@ export default function App() {
 function Hall() {
   const top = useQuery(api.scores.top);
   const stats = useQuery(api.scores.stats);
+  const { isAuthenticated } = useConvexAuth();
+  const mine = stats?.mine ?? null;
+  const mineShown = !!mine && !!top?.rows.some((r) => r.userId === mine.userId);
   return (
     <section className="hall" aria-labelledby="hall-title">
       <div className="hall-head">
-        <h2 id="hall-title">Leaderboard</h2>
+        <h2 id="hall-title">Public ranking</h2>
         {stats && (
           <p className="muted">
-            {stats.runs} {stats.runs === 1 ? "run" : "runs"} rolled, averaging <em>{stats.average}</em> points
+            {stats.players} {stats.players === 1 ? "player" : "players"}, {stats.runs} {stats.runs === 1 ? "run" : "runs"},
+            averaging <em>{stats.average}</em> points a run
           </p>
         )}
       </div>
       <div className="hall-grid">
-        <div className="tiles" aria-label="Your runs">
-          <Tile label="Your best" value={stats?.mine ? String(stats.mine.best) : "–"} />
-          <Tile label="Your rank" value={stats?.mine ? `#${stats.mine.rank}` : "–"} />
-          <Tile label="Your runs" value={stats?.mine ? String(stats.mine.runs) : "0"} />
-        </div>
+        <MyRank signedIn={isAuthenticated} mine={mine} />
         {top === undefined ? (
-          <p className="muted">Loading the leaderboard...</p>
-        ) : top.length === 0 ? (
+          <p className="muted">Loading the ranking...</p>
+        ) : top.rows.length === 0 ? (
           <p className="muted board-empty">No runs yet. Roll the first one.</p>
         ) : (
           <table className="board">
+            <caption className="visually-hidden">Top players by best run</caption>
             <thead>
               <tr>
-                <th scope="col">#</th>
+                <th scope="col">Rank</th>
                 <th scope="col">Player</th>
-                <th scope="col">Distance</th>
-                <th scope="col">Score</th>
+                <th scope="col">Best distance</th>
+                <th scope="col">Best score</th>
               </tr>
             </thead>
             <tbody>
-              {top.map((row, i) => (
-                <tr key={row.id}>
-                  <td className="board-rank">{i + 1}</td>
-                  <td>{row.username}</td>
+              {top.rows.map((row) => (
+                <tr key={row.userId} className={row.userId === mine?.userId ? "board-me" : undefined}>
+                  <td className="board-rank">{row.rank}</td>
+                  <td>
+                    {row.username}
+                    {row.userId === mine?.userId && <span className="you-tag">you</span>}
+                  </td>
                   <td>{row.distance} m</td>
                   <td className="board-score">
                     <em>{row.score}</em>
                   </td>
                 </tr>
               ))}
+              {mine && !mineShown && (
+                <>
+                  <tr className="board-gap" aria-hidden="true">
+                    <td colSpan={4}>⋯</td>
+                  </tr>
+                  <tr className="board-me">
+                    <td className="board-rank">{mine.rank}</td>
+                    <td>
+                      {mine.username}
+                      <span className="you-tag">you</span>
+                    </td>
+                    <td>{mine.distance} m</td>
+                    <td className="board-score">
+                      <em>{mine.best}</em>
+                    </td>
+                  </tr>
+                </>
+              )}
             </tbody>
           </table>
         )}
       </div>
     </section>
+  );
+}
+
+type Mine = NonNullable<NonNullable<ReturnType<typeof useQuery<typeof api.scores.stats>>>["mine"]>;
+
+function MyRank({ signedIn, mine }: { signedIn: boolean; mine: Mine | null }) {
+  if (!signedIn)
+    return (
+      <div className="myrank myrank-empty">
+        <span className="tile-label">My rank</span>
+        <p>Sign in at the top and finish a run to get a public rank.</p>
+      </div>
+    );
+  if (!mine)
+    return (
+      <div className="myrank myrank-empty">
+        <span className="tile-label">My rank</span>
+        <p>Finish a run to get on the board.</p>
+      </div>
+    );
+  return (
+    <div className="myrank" aria-label="My rank">
+      <div className="myrank-main">
+        <span className="tile-label">My rank</span>
+        <em className="myrank-value">#{mine.rank}</em>
+        <span className="myrank-pct">Top {mine.topPercent}%</span>
+      </div>
+      <div className="tiles">
+        <Tile label="Best score" value={String(mine.best)} />
+        <Tile label="Best distance" value={`${mine.distance} m`} />
+        <Tile label="Runs" value={String(mine.runs)} />
+      </div>
+      <p className="myrank-next">
+        {mine.next ? (
+          <>
+            <em>{mine.next.gap}</em> more points to pass {mine.next.username} for #{mine.rank - 1}.
+          </>
+        ) : (
+          <>You're at the top of the rampart. Hold on to it.</>
+        )}
+      </p>
+    </div>
   );
 }
 

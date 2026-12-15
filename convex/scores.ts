@@ -2,14 +2,14 @@ import { TableAggregate } from "@convex-dev/aggregate";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
-import type { DataModel } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import type { DataModel, Doc, Id } from "./_generated/dataModel";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 
 const MAX_SCORE = 10_000_000;
 const MAX_DISTANCE = 1_000_000;
 
-/** Every run, sorted by score: ranks, counts and averages in O(log n). */
-const leaderboard = new TableAggregate<{
+/** Every run, sorted by score: total runs and the average score. */
+const runs = new TableAggregate<{
   Key: number;
   DataModel: DataModel;
   TableName: "scores";
@@ -18,9 +18,39 @@ const leaderboard = new TableAggregate<{
   sumValue: (doc) => doc.score,
 });
 
-/** Runs that scored strictly higher, plus one. */
-async function rankOf(ctx: Parameters<typeof leaderboard.count>[0], score: number) {
-  return (await leaderboard.count(ctx, { bounds: { lower: { key: score, inclusive: false } } })) + 1;
+/** Each player's best run, sorted by score: the public ranking. */
+const players = new TableAggregate<{
+  Key: number;
+  DataModel: DataModel;
+  TableName: "bests";
+}>(components.playerRanks, {
+  sortKey: (doc) => doc.score,
+});
+
+/** Players with a strictly higher best, plus one. Ties share a rank. */
+async function playerRank(ctx: QueryCtx, score: number) {
+  return (await players.count(ctx, { bounds: { lower: { key: score, inclusive: false } } })) + 1;
+}
+
+async function nameOf(ctx: QueryCtx, userId: Id<"users">) {
+  return (await ctx.runQuery(components.authUsername.public.getUsername, { userId })) ?? "A traveler";
+}
+
+/** Insert or raise a player's best, keeping the playerRanks aggregate in step. */
+async function recordBest(ctx: MutationCtx, run: { userId: Id<"users">; score: number; distance: number }) {
+  const current = await ctx.db
+    .query("bests")
+    .withIndex("by_user", (q) => q.eq("userId", run.userId))
+    .unique();
+  if (!current) {
+    const id = await ctx.db.insert("bests", run);
+    await players.insert(ctx, (await ctx.db.get(id))!);
+    return true;
+  }
+  if (run.score <= current.score) return false;
+  await ctx.db.patch(current._id, { score: run.score, distance: run.distance });
+  await players.replace(ctx, current, (await ctx.db.get(current._id))!);
+  return true;
 }
 
 export const submitRun = mutation({
@@ -31,65 +61,123 @@ export const submitRun = mutation({
     if (userId === null) throw new Error("Sign in to save your score.");
     if (!Number.isInteger(args.score) || args.score < 0 || args.score > MAX_SCORE) throw new Error("Invalid score");
     if (!Number.isInteger(args.distance) || args.distance < 0 || args.distance > MAX_DISTANCE) throw new Error("Invalid distance");
-    const previous = await ctx.db
-      .query("scores")
-      .withIndex("by_user_score", (q) => q.eq("userId", userId))
-      .order("desc")
-      .first();
     const id = await ctx.db.insert("scores", { userId, ...args });
-    const doc = (await ctx.db.get(id))!;
-    await leaderboard.insert(ctx, doc);
-    return { rank: await rankOf(ctx, args.score), best: previous === null || args.score > previous.score };
+    await runs.insert(ctx, (await ctx.db.get(id))!);
+    const best = await recordBest(ctx, { userId, ...args });
+    const mine = await ctx.db
+      .query("bests")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    return { rank: await playerRank(ctx, mine!.score), best };
   },
 });
 
+/** One-off: build player bests from runs saved before the public ranking existed. */
+export const backfillBests = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    let n = 0;
+    for await (const run of ctx.db.query("scores")) {
+      if (await recordBest(ctx, { userId: run.userId, score: run.score, distance: run.distance })) n++;
+    }
+    return n;
+  },
+});
+
+const row = v.object({
+  rank: v.number(),
+  userId: v.id("users"),
+  username: v.string(),
+  score: v.number(),
+  distance: v.number(),
+});
+
+/** The public leaderboard: top players by best run. No sign-in needed. */
 export const top = query({
   args: {},
-  returns: v.array(
-    v.object({
-      id: v.id("scores"),
-      username: v.string(),
-      score: v.number(),
-      distance: v.number(),
-    }),
-  ),
+  returns: v.object({ players: v.number(), rows: v.array(row) }),
   handler: async (ctx) => {
-    const { page } = await leaderboard.paginate(ctx, { order: "desc", pageSize: 10 });
+    const { page } = await players.paginate(ctx, { order: "desc", pageSize: 10 });
     const rows = [];
     for (const item of page) {
-      const doc = await ctx.db.get(item.id);
+      const doc = (await ctx.db.get(item.id)) as Doc<"bests"> | null;
       if (!doc) continue;
-      const username = await ctx.runQuery(components.authUsername.public.getUsername, { userId: doc.userId });
-      rows.push({ id: doc._id, username: username ?? "A traveler", score: doc.score, distance: doc.distance });
+      rows.push({
+        rank: await playerRank(ctx, doc.score),
+        userId: doc.userId,
+        username: await nameOf(ctx, doc.userId),
+        score: doc.score,
+        distance: doc.distance,
+      });
     }
-    return rows;
+    return { players: await players.count(ctx), rows };
   },
 });
 
+/** Totals for everyone, and the signed-in player's own rank. */
 export const stats = query({
   args: {},
   returns: v.object({
     runs: v.number(),
+    players: v.number(),
     average: v.number(),
-    mine: v.union(v.null(), v.object({ best: v.number(), rank: v.number(), runs: v.number() })),
+    mine: v.union(
+      v.null(),
+      v.object({
+        userId: v.id("users"),
+        username: v.string(),
+        best: v.number(),
+        distance: v.number(),
+        rank: v.number(),
+        runs: v.number(),
+        topPercent: v.number(),
+        next: v.union(v.null(), v.object({ username: v.string(), score: v.number(), gap: v.number() })),
+      }),
+    ),
   }),
   handler: async (ctx) => {
-    const runs = await leaderboard.count(ctx);
-    const average = runs === 0 ? 0 : Math.round((await leaderboard.sum(ctx)) / runs);
+    const totalRuns = await runs.count(ctx);
+    const totalPlayers = await players.count(ctx);
+    const average = totalRuns === 0 ? 0 : Math.round((await runs.sum(ctx)) / totalRuns);
+    const base = { runs: totalRuns, players: totalPlayers, average };
     const userId = await getAuthUserId(ctx);
-    if (userId === null) return { runs, average, mine: null };
+    if (userId === null) return { ...base, mine: null };
     const best = await ctx.db
-      .query("scores")
-      .withIndex("by_user_score", (q) => q.eq("userId", userId))
-      .order("desc")
-      .first();
-    if (!best) return { runs, average, mine: null };
+      .query("bests")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .unique();
+    if (!best) return { ...base, mine: null };
+    const rank = await playerRank(ctx, best.score);
+    // The closest best above mine is the spot to beat.
+    const above = await players.paginate(ctx, {
+      bounds: { lower: { key: best.score, inclusive: false } },
+      order: "asc",
+      pageSize: 1,
+    });
+    let next = null;
+    if (above.page.length) {
+      const doc = (await ctx.db.get(above.page[0].id)) as Doc<"bests"> | null;
+      if (doc) next = { username: await nameOf(ctx, doc.userId), score: doc.score, gap: doc.score - best.score + 1 };
+    }
     const myRuns = (
       await ctx.db
         .query("scores")
         .withIndex("by_user_score", (q) => q.eq("userId", userId))
         .take(1000)
     ).length;
-    return { runs, average, mine: { best: best.score, rank: await rankOf(ctx, best.score), runs: myRuns } };
+    return {
+      ...base,
+      mine: {
+        userId,
+        username: await nameOf(ctx, userId),
+        best: best.score,
+        distance: best.distance,
+        rank,
+        runs: myRuns,
+        topPercent: Math.max(1, Math.ceil((rank / Math.max(1, totalPlayers)) * 100)),
+        next,
+      },
+    };
   },
 });

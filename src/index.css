@@ -178,6 +178,30 @@ input {
 .board-rank { color: var(--ink-soft); font-style: italic; width: 2.5rem; }
 .board-score { font-size: 1.3rem; }
 .board-empty { padding: 1rem 0; }
+.board-me td { background: #ffcc1226; }
+.board-me .board-rank { color: var(--ink); font-weight: 600; }
+.board-gap td { text-align: center !important; color: var(--ink-soft); padding: 0.1rem; }
+.you-tag {
+  margin-left: 0.5rem; padding: 0.05em 0.5em; border-radius: 999px;
+  font-size: 0.75rem; font-style: italic; vertical-align: 0.15em;
+  color: #f3f0ea; background: var(--on);
+}
+.myrank {
+  display: grid; grid-template-columns: auto 1fr; gap: 0.75rem 1.5rem; align-items: center;
+  padding: 1.1rem 1.3rem; border-radius: 18px;
+  background: #ece8e0b3;
+  box-shadow: 0 1px 0 #ffffffb3 inset, 2px 3px 3px #3d362a1f, 7px 12px 18px -6px #3d362a40;
+}
+.myrank-empty { grid-template-columns: 1fr; gap: 0.3rem; }
+.myrank-main { display: grid; gap: 0.1rem; justify-items: start; }
+.myrank-value { font-size: 3.4rem; line-height: 1; letter-spacing: -0.02em; }
+.myrank-pct { font-size: 0.85rem; padding: 0.1em 0.6em; border-radius: 999px; background: #ffcc12; color: #5a3500; }
+.myrank-next { grid-column: 1 / -1; margin: 0; color: var(--ink-soft); }
+.myrank-next em { color: var(--ink); font-size: 1.15em; }
+@media (max-width: 760px) {
+  .myrank { grid-template-columns: 1fr; }
+  .myrank-value { font-size: 2.6rem; }
+}
 
 /* Switch, after the design's track and thumb */
 .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }

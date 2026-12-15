@@ -18,5 +18,6 @@ app.use(auth);
 app.use(authPasskey);
 app.use(authUsername);
 app.use(aggregate, { name: "leaderboard" });
+app.use(aggregate, { name: "playerRanks" });
 app.use(staticHosting, { httpPrefix: "/" });
 export default app;
