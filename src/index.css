@@ -310,3 +310,28 @@ button.level-pick:hover { background: #f3f0ea; transform: translateY(-1px); }
   .level-best { grid-column: 2; }
   .level-name { font-size: 1rem; }
 }
+
+/*
+ * Phones on their side: the screen is too short for the stage above the buttons, so the
+ * stage shrinks to fit the height and the buttons move beside it, one thumb each side.
+ */
+@media (orientation: landscape) and (max-height: 540px) and (pointer: coarse) {
+  .shell { padding: 0.5rem 0.5rem 2rem; }
+  .stage-wrap {
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas: "dir stage jump" "switches switches switches";
+    align-items: center;
+    column-gap: 0.5rem;
+  }
+  .stage {
+    grid-area: stage;
+    aspect-ratio: 16 / 9;
+    width: min(calc(100vw - 1rem - 2 * (76px + 0.5rem)), calc((100vh - 1rem) * 16 / 9));
+    width: min(calc(100vw - 1rem - 2 * (76px + 0.5rem)), calc((100svh - 1rem) * 16 / 9));
+  }
+  .controls, .touch { display: contents; }
+  .touch-dir { grid-area: dir; flex-direction: column; justify-self: center; }
+  .pad { min-width: 76px; height: 64px; padding: 0; }
+  .pad-jump { grid-area: jump; justify-self: center; flex: none; max-width: none; height: 140px; font-size: 1rem; border-radius: 38px; }
+  .switches { grid-area: switches; justify-content: center; gap: 2rem; }
+}

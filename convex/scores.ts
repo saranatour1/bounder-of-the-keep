@@ -1,6 +1,6 @@
 import { TableAggregate } from "@convex-dev/aggregate";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
@@ -10,6 +10,29 @@ import { currentPlayer, ensurePlayer, findGuest, nameOf } from "./players";
 
 const MAX_SCORE = 10_000_000;
 const MAX_DISTANCE = 1_000_000;
+
+/**
+ * What a real run can add up to. Rolling gives 10 points a metre. Everything else (hoops
+ * and stomps at a ×5 combo, extra balls, checkpoints) came to under 300 points a metre on
+ * 1,500 generated courses with every pickup taken, so 320 a metre plus a little leaves room.
+ * The fastest the ball goes is about 9.4 m/s, in the rush twist.
+ */
+const POINTS_PER_METRE = 10;
+const MAX_POINTS_PER_METRE = 320;
+const POINTS_SLACK = 6_000;
+const MAX_METRES_PER_SECOND = 10;
+
+/** Why a posted run can't be real, or null if it could be. */
+export function implausibleRun(run: { score: number; distance: number; time: number }): string | null {
+  const { score, distance, time } = run;
+  if (!Number.isInteger(score) || score < 0 || score > MAX_SCORE) return "Invalid score";
+  if (!Number.isInteger(distance) || distance < 0 || distance > MAX_DISTANCE) return "Invalid distance";
+  if (!Number.isFinite(time) || time < 0 || time > 24 * 60 * 60) return "Invalid time";
+  if (distance > time * MAX_METRES_PER_SECOND + 5) return "Run too fast";
+  if (score < distance * POINTS_PER_METRE - 20) return "Score too low for the distance";
+  if (score > distance * MAX_POINTS_PER_METRE + POINTS_SLACK) return "Score too high for the distance";
+  return null;
+}
 /** Rows touched per mutation when moving or removing a player's runs; the rest is scheduled. */
 const BATCH = 200;
 
@@ -66,11 +89,12 @@ async function recordBest(
 }
 
 export const submitRun = mutation({
-  args: { score: v.number(), distance: v.number(), guestKey: v.optional(v.string()) },
+  args: { score: v.number(), distance: v.number(), time: v.number(), guestKey: v.optional(v.string()) },
   returns: v.object({ rank: v.number(), best: v.boolean(), name: v.string() }),
-  handler: async (ctx, { guestKey, ...args }) => {
-    if (!Number.isInteger(args.score) || args.score < 0 || args.score > MAX_SCORE) throw new Error("Invalid score");
-    if (!Number.isInteger(args.distance) || args.distance < 0 || args.distance > MAX_DISTANCE) throw new Error("Invalid distance");
+  handler: async (ctx, { guestKey, time, ...args }) => {
+    // Checked before anything is written, so a made-up run never creates a guest either.
+    const why = implausibleRun({ ...args, time });
+    if (why) throw new ConvexError(why);
     // Signed in, or a guest: a guest gets a random name on the first run.
     const userId = await ensurePlayer(ctx, guestKey);
     await rateLimiter.limit(ctx, "submitRun", { key: userId, throws: true });

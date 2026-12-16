@@ -27,6 +27,30 @@ function supportsHtmlInCanvas() {
 
 const pad = (n: number) => String(n).padStart(7, "0");
 
+/** Space and Enter on a focused control should press it, not drive the ball. */
+const isControl = (t: EventTarget | null) =>
+  t instanceof Element && !!t.closest("button, a[href], select, summary, [role='switch'], [role='button']");
+
+/**
+ * A button on a sheet that pops up mid-play (game over, level cleared). It is focused so the
+ * keyboard can reach it, but a key press in the first moments is someone still mashing
+ * bounce, so it's ignored until the sheet has been on screen long enough to read.
+ */
+const SHEET_ARM_MS = 900;
+function SheetButton({ onPress, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { onPress: () => void }) {
+  const shownAt = useRef(performance.now());
+  return (
+    <button
+      {...props}
+      onClick={(e) => {
+        // detail is 0 for a click made with the keyboard.
+        if (e.detail === 0 && performance.now() - shownAt.current < SHEET_ARM_MS) return;
+        onPress();
+      }}
+    />
+  );
+}
+
 function HudBar({ hud }: { hud: Hud }) {
   return (
     <div className={hud.twist === "night" || hud.twist === "moon" ? "hud-row hud-row-dark" : "hud-row"}>
@@ -59,7 +83,7 @@ export function GameView({
   onLevelClear,
   afterLevel,
 }: {
-  onRunEnd: (run: { score: number; distance: number }) => void;
+  onRunEnd: (run: { score: number; distance: number; time: number }) => void;
   /** Shown on the game-over sheet: where the run landed, and the name prompt. */
   afterRun: ReactNode;
   /** Best results per cleared level, from Convex. */
@@ -98,7 +122,7 @@ export function GameView({
       setHud(next);
       if (next.status === "gameOver" && !reported.current) {
         reported.current = true;
-        if (!next.level) onRunEndRef.current({ score: next.score, distance: next.distance });
+        if (!next.level) onRunEndRef.current({ score: next.score, distance: next.distance, time: game.runTime });
       }
       if (next.status === "cleared" && !reported.current && next.level) {
         reported.current = true;
@@ -184,6 +208,9 @@ export function GameView({
       if (!k) return;
       soundRef.current.unlock();
       if (pickingRef.current) return;
+      // Off the field, Space on a focused button or switch presses that control. Arrows and
+      // W/A/D still start a run from the title sheet.
+      if (game.status !== "playing" && e.code === "Space" && isControl(e.target)) return;
       if (game.status === "ready") game.start();
       if (game.status !== "playing") return;
       e.preventDefault();
@@ -265,7 +292,7 @@ export function GameView({
               <p>{hud.level.goal}</p>
             ) : (
               <p>
-                Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd> (or the buttons below on a phone).
+                Roll with <kbd>←</kbd> <kbd>→</kbd>, bounce with <kbd>Space</kbd> (or the on-screen buttons on a phone).
                 Roll through golden hoops, dodge spikes, and land on fliers to pop them. Bellows puff you up, pins let the
                 air out. The endless run never ends, and it gets meaner.
               </p>
@@ -340,17 +367,17 @@ export function GameView({
             {afterLevel}
             <div className="sheet-actions">
               {hud.level.index + 1 < levelList.length && (
-                <button className="btn" autoFocus onClick={() => {
+                <SheetButton className="btn" autoFocus onPress={() => {
                     const next = hud.level!.index + 1;
                     game?.loadLevel(levels()[next], next);
                     game?.start();
                   }}>
                   Next level
-                </button>
+                </SheetButton>
               )}
-              <button className="btn btn-quiet" onClick={() => game?.restart()}>
+              <SheetButton className="btn btn-quiet" onPress={() => game?.restart()}>
                 Play again
-              </button>
+              </SheetButton>
               <button className="btn btn-quiet" onClick={() => setPicking(true)}>
                 Levels
               </button>
@@ -370,15 +397,15 @@ export function GameView({
             </p>
             {!hud.level && afterRun}
             <div className="sheet-actions">
-              <button className="btn" autoFocus onClick={() => {
+              <SheetButton className="btn" autoFocus onPress={() => {
                   soundRef.current.unlock();
                   game?.restart();
                 }}>
                 {hud.level ? "Try again" : "Roll again"}
-              </button>
-              <button className="btn btn-quiet" onClick={() => setPicking(true)}>
+              </SheetButton>
+              <SheetButton className="btn btn-quiet" onPress={() => setPicking(true)}>
                 Levels
-              </button>
+              </SheetButton>
             </div>
           </div>
         )}
